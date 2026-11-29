@@ -678,6 +678,13 @@ CARBON_EXTERNAL_REGISTRY: dict[str, dict] = {
         "provider_type":    "external_raster",
         "name":             "CTrees Global AGB",
         "full_name":        "CTrees Global Aboveground Biomass Density (100 m)",
+        "gee_id":           "projects/sat-io/open-datasets/CTREES-GLOBAL-AGB-100M",
+        "gee_type":         "ImageCollection",
+        "gee_band":         "agb",
+        "gee_scale_factor": 0.1,
+        # CTrees allows a forest-specific carbon fraction. SAVEGEO uses 0.47
+        # consistently with its other Indonesian AGB references.
+        "carbon_fraction":  0.47,
         "service_url":      None,
         "global_url_template": "https://ctrees-agb-100m-global.s3.us-west-2.amazonaws.com/cogs/global_agb_100m_landsat0024_all_{year}_densenet_l1_agb_mosaic_100m_base_cd_ts.tif",
         "uncertainty_url_template": "https://ctrees-agb-100m-global.s3.us-west-2.amazonaws.com/cogs/global_agb_100m_landsat0024_all_{year}_densenet_l1_agb_mosaic_100m_base_cd_ts_uncertainty_sem.tif",
@@ -1019,6 +1026,11 @@ def load_carbon_reference_ee(
     import ee  # local import — requires ee.Initialize() already called
 
     entry = CARBON_DATASET_REGISTRY.get(key)
+    if entry is None and key in CARBON_EXTERNAL_REGISTRY and key in _LOADERS:
+        # CTrees is also served as a public COG in the external-raster catalog,
+        # but its annual ImageCollection is more efficient for bounded GEE
+        # zonal statistics. Keep the external catalog entry authoritative.
+        entry = CARBON_EXTERNAL_REGISTRY[key]
     if entry is None:
         available = list_dataset_keys(include_legacy=True)
         raise ValueError(
@@ -1064,6 +1076,23 @@ def _loader_esa_cci(entry, dataset_year, roi, unmask, ee):
         raise ValueError(f"ESA_CCI: no image for requested year {dataset_year}")
     img = year_collection.first()
     return img.select("agb").multiply(0.47).rename("agb")
+
+
+def _loader_ctrees_gee(entry, dataset_year, roi, unmask, ee):
+    """Load one annual CTrees AGB layer and convert dry biomass to carbon."""
+    year = int(dataset_year)
+    collection = ee.ImageCollection(entry["gee_id"]).filterDate(
+        f"{year}-01-01", f"{year + 1}-01-01"
+    )
+    if roi:
+        collection = collection.filterBounds(roi)
+    if collection.size().getInfo() == 0:
+        raise ValueError(f"CTREES_AGB_100M: no image for requested year {year}")
+    image = ee.Image(collection.first())
+    raw = image.select(entry.get("gee_band", "agb"))
+    scale_factor = ee.Number(image.get("agb_scale_factor"))
+    carbon_fraction = float(entry.get("carbon_fraction", 0.47))
+    return raw.multiply(scale_factor).multiply(carbon_fraction).rename("agb")
 
 
 def _loader_gedi(entry, dataset_year, roi, unmask, ee):
@@ -1211,6 +1240,7 @@ def _loader_simard(entry, dataset_year, roi, unmask, ee):
 _LOADERS = {
     "WCMC":               _loader_wcmc,
     "ESA_CCI":            _loader_esa_cci,
+    "CTREES_AGB_100M":    _loader_ctrees_gee,
     "GEDI":               _loader_gedi,
     "GEDI_L4A_MONTHLY":   _loader_gedi_l4a_monthly,
     "GEDI_L4B_STACK":     _loader_gedi_l4b_stack,

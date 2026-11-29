@@ -18,6 +18,7 @@ PUBLIC_ROUTES = {
     ("GET", "/api/health"),
     ("GET", "/api/basemaps"),
     ("GET", "/api/regions/provinces"),
+    ("GET", "/api/regions/provinces/geometries"),
     ("GET", "/api/regions/cities"),
     ("GET", "/api/regions/provinces/{code}/geometry"),
     ("GET", "/api/regions/provinces/{code}/cities"),

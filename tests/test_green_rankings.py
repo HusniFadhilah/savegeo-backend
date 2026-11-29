@@ -93,6 +93,44 @@ def test_new_run_returns_checkpoint_before_expensive_computation(tmp_path, monke
     assert result["done"] is False
 
 
+def test_carbon_pool_plan_uses_wall_to_wall_annual_agb_and_explicit_gap_fills():
+    historical = service._carbon_pool_source_plan(2014)
+    current = service._carbon_pool_source_plan(2026)
+
+    assert historical["agb"]["dataset"] == "CTREES_AGB_100M"
+    assert historical["agb"]["source_year"] == 2014
+    assert historical["agb"]["fallback_dataset"] == "SPAWN"
+    assert historical["agb"]["model_version"] == 2
+    assert historical["agb"]["status"] == "annual_wall_to_wall"
+    assert current["agb"]["dataset"] == "CTREES_AGB_100M"
+    assert current["agb"]["source_year"] == 2025
+    assert current["agb"]["status"] == "forward_estimate_from_2025"
+    assert current["bgb"]["fallback_model"] == "IPCC_2019_ASIAN_TROPICAL_ROOT_TO_SHOOT"
+    assert current["soc"]["fallback_dataset"] == "SOILGRIDS_OCS_0_30CM"
+    assert current["litter"]["status"] == "climate_elevation_proxy_from_annual_agb"
+    assert current["deadwood"]["status"] == "climate_elevation_proxy_from_annual_agb"
+
+
+def test_ctrees_source_year_is_available_for_every_snapshot_year():
+    for year in range(2000, 2027):
+        plan = service._carbon_pool_source_plan(year)
+        assert plan["agb"]["source_year"] == min(year, 2025)
+
+
+def test_external_ctrees_annual_loader_is_reachable_from_the_gee_registry(monkeypatch):
+    from app.registries import carbon_dataset_registry as registry
+
+    expected = object()
+
+    def fake_loader(entry, dataset_year, roi, unmask, ee):
+        assert entry["gee_id"] == "projects/sat-io/open-datasets/CTREES-GLOBAL-AGB-100M"
+        assert dataset_year == 2025
+        return expected
+
+    monkeypatch.setitem(registry._LOADERS, "CTREES_AGB_100M", fake_loader)
+    assert registry.load_carbon_reference_ee("CTREES_AGB_100M", 2025) is expected
+
+
 def test_latest_snapshot_falls_back_to_nearest_saved_parent_scope(monkeypatch):
     config = {
         "level": "village",

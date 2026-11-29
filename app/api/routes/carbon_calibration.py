@@ -526,8 +526,10 @@ def _run_calibration(run_id: str) -> None:
                     {"plot_id": plot.plot_id, "predicted": float(predicted), "observed": float(observed)}
                 )
         parameters = run.parameters if isinstance(run.parameters, dict) else {}
-        requested_training = parameters.get("training_plot_ids") if isinstance(parameters.get("training_plot_ids"), list) else []
-        requested_validation = parameters.get("validation_plot_ids") if isinstance(parameters.get("validation_plot_ids"), list) else []
+        requested_training_value = parameters.get("training_plot_ids")
+        requested_training = requested_training_value if isinstance(requested_training_value, list) else []
+        requested_validation_value = parameters.get("validation_plot_ids")
+        requested_validation = requested_validation_value if isinstance(requested_validation_value, list) else []
         rows_by_plot = {str(row["plot_id"]): row for row in rows}
         explicit_holdout = bool(requested_training or requested_validation)
         split_valid = (
@@ -1204,8 +1206,10 @@ def list_public_calibration_models(
     for model in models:
         dataset = db.get(CarbonCalibrationDataset, model.dataset_pk)
         run = db.get(CarbonCalibrationRun, model.run_id) if model.run_id else None
-        artifact = model.metadata_json or {}
-        baseline = artifact.get("baseline_model") if isinstance(artifact.get("baseline_model"), dict) else {}
+        run_metrics = dict(run.metrics) if run and isinstance(run.metrics, dict) else {}
+        artifact = dict(model.metadata_json) if isinstance(model.metadata_json, dict) else {}
+        baseline_value = artifact.get("baseline_model")
+        baseline = dict(baseline_value) if isinstance(baseline_value, dict) else {}
         public_models.append({
             "id": model.id,
             "model_id": model.model_id,
@@ -1225,9 +1229,9 @@ def list_public_calibration_models(
             },
             "baseline_model": {key: baseline.get(key) for key in ("id", "version", "preprocessing_version")},
             "validation": {
-                "type": (run.metrics or {}).get("validation_type") if run else None,
-                "independent_metrics": (run.metrics or {}).get("independent_validation_metrics") if run else None,
-                "validation_plot_count": len((run.metrics or {}).get("validation_plot_ids", [])) if run else 0,
+                "type": run_metrics.get("validation_type"),
+                "independent_metrics": run_metrics.get("independent_validation_metrics"),
+                "validation_plot_count": len(run_metrics.get("validation_plot_ids", [])),
             },
             "trained_at": model.trained_at.isoformat() if model.trained_at else None,
         })

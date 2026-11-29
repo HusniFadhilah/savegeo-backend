@@ -664,25 +664,45 @@ CARBON_POOL_DATASETS = {
 def _carbon_pool_source_plan(year):
     """Resolve open sources, preserving source year and native resolution."""
     year = int(year)
-    from app.registries.carbon_dataset_registry import OPENLANDMAP_SOC_PERIODS, CARBON_DATASET_REGISTRY
+    from app.registries.carbon_dataset_registry import OPENLANDMAP_SOC_PERIODS
 
-    agb_dataset = "ESA_CCI"
-    agb_source_year = min(CARBON_DATASET_REGISTRY[agb_dataset]["available_years"], key=lambda candidate: abs(candidate - year))
-    agb_status = "nearest_year_product" if agb_source_year != year else "year_product"
-    if year == 2023:
-        agb_dataset, agb_source_year, agb_status = "GEDI_L4D", 2023, "modelled_wall_to_wall"
-    elif 2019 <= year <= 2025:
-        agb_dataset, agb_source_year, agb_status = "GEDI_L4A_MONTHLY", year, "sparse_footprint_sample"
-    elif year > 2025:
-        agb_dataset, agb_source_year, agb_status = "GEDI_L4A_MONTHLY", 2025, "forward_estimate_from_latest_sample"
+    # CTrees is the best available open annual wall-to-wall AGB source here:
+    # 100 m, 2000–2025. For 2026 use the latest published year and label it as
+    # a forward estimate. GEDI L4A is intentionally not used as the primary
+    # zonal-statistics raster because its sparse footprints leave large gaps.
+    agb_source_year = min(year, 2025)
+    agb_status = "annual_wall_to_wall" if year <= 2025 else "forward_estimate_from_2025"
 
     plan = {
-        "agb": {"dataset": agb_dataset, "source_year": agb_source_year, "status": agb_status},
-        "bgb": {"dataset": "ORNL_BGB", "source_year": 2010, "estimate_year": year, "reference_year": 2010, "status": "derived_estimate"},
-        "soc": {"dataset": "OPENLANDMAP_SOC_STOCK_0_30CM_30M", "source_year": None, "status": "period_model"},
-        "litter": {"dataset": "TROPICAL_LITTER_REFERENCE", "source_year": 2010, "estimate_year": year, "reference_year": 2010, "status": "derived_proxy"},
-        "deadwood": {"dataset": "TROPICAL_DEADWOOD_REFERENCE", "source_year": 2010, "estimate_year": year, "reference_year": 2010, "status": "derived_proxy"},
+        "agb": {
+            "dataset": "CTREES_AGB_100M", "source_year": agb_source_year,
+            "fallback_dataset": "SPAWN", "fallback_source_year": 2010,
+            "estimate_year": year, "status": agb_status,
+            "coverage_type": "annual_wall_to_wall_with_baseline_gap_fill",
+        },
+        "bgb": {
+            "dataset": "ORNL_BGB", "source_year": 2010,
+            "fallback_model": "IPCC_2019_ASIAN_TROPICAL_ROOT_TO_SHOOT",
+            "estimate_year": year, "reference_year": 2010, "status": "derived_hybrid_estimate",
+        },
+        "soc": {
+            "dataset": "OPENLANDMAP_SOC_STOCK_0_30CM_30M", "source_year": None,
+            "fallback_dataset": "SOILGRIDS_OCS_0_30CM", "fallback_source_year": 2020,
+            "status": "period_model_with_soilgrids_gap_fill",
+        },
+        "litter": {
+            "dataset": "TROPICAL_LITTER_REFERENCE", "source_year": 2010,
+            "estimate_year": year, "reference_year": 2010,
+            "status": "climate_elevation_proxy_from_annual_agb",
+        },
+        "deadwood": {
+            "dataset": "TROPICAL_DEADWOOD_REFERENCE", "source_year": 2010,
+            "estimate_year": year, "reference_year": 2010,
+            "status": "climate_elevation_proxy_from_annual_agb",
+        },
     }
+    for pool_source in plan.values():
+        pool_source["model_version"] = 2
     # Use the period containing the selected year, or the closest published
     # period outside its coverage. The source period remains in provenance.
     period_year = next(
@@ -700,24 +720,85 @@ def _carbon_pool_source_plan(year):
 
 def _carbon_pool_band_stack(features, year):
     """Build area-weighted stocks and return the exact source plan for provenance."""
-    from app.registries.carbon_dataset_registry import CARBON_DATASET_REGISTRY, load_carbon_reference_ee
+    from app.registries.carbon_dataset_registry import (
+        CARBON_DATASET_REGISTRY,
+        get_dataset_meta,
+        load_carbon_reference_ee,
+    )
 
     roi = ee.FeatureCollection(features).geometry()
     pixel_area_ha = ee.Image.pixelArea().divide(10000)
     source_plan = _carbon_pool_source_plan(year)
     agb_source = source_plan["agb"]
-    agb_image = load_carbon_reference_ee(agb_source["dataset"], agb_source["source_year"], roi=roi).select("agb")
+    agb_primary = load_carbon_reference_ee(
+        agb_source["dataset"], agb_source["source_year"], roi=roi
+    ).select("agb")
+    agb_fallback = load_carbon_reference_ee(
+        agb_source["fallback_dataset"], agb_source["fallback_source_year"], roi=roi
+    ).select("agb")
+    # Keep primary CTrees where valid; fill only its gaps with the global
+    # NASA/ORNL 2010 reference while preserving any remaining true nodata.
+    agb_image = agb_primary.unmask(agb_fallback, False).rename("agb")
     baseline_agb = load_carbon_reference_ee("SPAWN", 2010, roi=roi).select("agb")
     baseline_bgb = load_carbon_reference_ee("ORNL_BGB", 2010, roi=roi).select("agb")
-    safe_baseline_agb = baseline_agb.updateMask(baseline_agb.gt(0))
-    from app.services.detritus_reference import reference_image
+    primary_bgb_ratio = baseline_bgb.divide(baseline_agb.updateMask(baseline_agb.gt(0)))
+    from app.services.detritus_reference import ratio_to_agb_carbon_image
+
+    # IPCC 2019 Table 4.4 ratios are used only where the ORNL baseline ratio
+    # is missing, and only within the static Hansen forest domain. The class
+    # mapping is an explicit tropical-Asia proxy based on WorldClim rainfall
+    # and SRTM elevation, not a locally calibrated forest-type map.
+    rainfall = ee.Image("WORLDCLIM/V1/BIO").select("bio12")
+    elevation = ee.Image("USGS/SRTMGL1_003").select("elevation")
+    ipcc_low = (
+        ee.Image.constant(0.440)
+        .where(rainfall.gt(1000), 0.323)
+        .where(rainfall.gt(2000), 0.207)
+        .where(elevation.gt(2000), 0.322)
+    )
+    ipcc_high = (
+        ee.Image.constant(0.379)
+        .where(rainfall.gt(1000), 0.246)
+        .where(rainfall.gt(2000), 0.212)
+        .where(elevation.gt(2000), 0.345)
+    )
+    ipcc_ratio = ipcc_low.where(agb_image.divide(0.47).gt(125), ipcc_high)
+    bgb_ratio = primary_bgb_ratio.unmask(ipcc_ratio, False)
+
+    hansen = ee.Image("UMD/hansen/global_forest_change_2023_v1_11")
+    forest_2010 = (
+        hansen.select("treecover2000").gte(30)
+        .And(hansen.select("lossyear").eq(0).Or(hansen.select("lossyear").gt(10)))
+    )
+    outside_forest_zero = ee.Image.constant(0).updateMask(forest_2010.Not())
+    bgb_estimate = agb_image.multiply(bgb_ratio).updateMask(forest_2010)
+    bgb_image = bgb_estimate.unmask(outside_forest_zero, False).rename("agb")
+    bgb_fallback_mask = (
+        primary_bgb_ratio.mask().Not().And(ipcc_ratio.mask()).And(forest_2010)
+    )
+
+    soc_source = source_plan["soc"]
+    soc_primary = load_carbon_reference_ee(
+        soc_source["dataset"], soc_source["source_year"], roi=roi
+    ).select("agb")
+    soc_fallback = load_carbon_reference_ee(
+        soc_source["fallback_dataset"], soc_source["fallback_source_year"], roi=roi
+    ).select("agb")
+    soc_image = soc_primary.unmask(soc_fallback, False).rename("agb")
+    pool_fallback_masks = {
+        "agb": agb_primary.mask().Not().And(agb_fallback.mask()),
+        "bgb": bgb_fallback_mask,
+        "soc": soc_primary.mask().Not().And(soc_fallback.mask()),
+    }
 
     pool_images = {
         "agb": agb_image,
-        "bgb": agb_image.multiply(baseline_bgb.divide(safe_baseline_agb)).rename("agb"),
-        "soc": load_carbon_reference_ee(source_plan["soc"]["dataset"], source_plan["soc"]["source_year"], roi=roi).select("agb"),
-        "litter": agb_image.multiply(reference_image("litter", ee).divide(safe_baseline_agb)).rename("agb"),
-        "deadwood": agb_image.multiply(reference_image("deadwood", ee).divide(safe_baseline_agb)).rename("agb"),
+        "bgb": bgb_image,
+        "soc": soc_image,
+        "litter": agb_image.multiply(ratio_to_agb_carbon_image("litter", ee))
+            .updateMask(forest_2010).unmask(outside_forest_zero, False).rename("agb"),
+        "deadwood": agb_image.multiply(ratio_to_agb_carbon_image("deadwood", ee))
+            .updateMask(forest_2010).unmask(outside_forest_zero, False).rename("agb"),
     }
     bands = None
     for pool, source in source_plan.items():
@@ -725,28 +806,61 @@ def _carbon_pool_band_stack(features, year):
         valid_area = pixel_area_ha.updateMask(density.mask()).rename(f"{pool}_valid_area_ha")
         total = density.multiply(pixel_area_ha).rename(f"{pool}_total_mg_c")
         pool_bands = valid_area.addBands(total)
+        if pool in pool_fallback_masks:
+            fallback_area = pixel_area_ha.updateMask(pool_fallback_masks[pool]).rename(
+                f"{pool}_fallback_area_ha"
+            )
+            pool_bands = pool_bands.addBands(fallback_area)
         bands = pool_bands if bands is None else bands.addBands(pool_bands)
         dataset = source["dataset"]
-        meta = CARBON_DATASET_REGISTRY.get(dataset)
+        meta = get_dataset_meta(dataset, source.get("source_year"))
+        if meta.get("name") == "Unknown":
+            meta = CARBON_DATASET_REGISTRY.get(dataset)
         if meta is None:
             raise AnalysisError(f"Metadata sumber karbon tidak ditemukan: {dataset}.", 500)
-        if pool in {"bgb", "litter", "deadwood"}:
-            source["formula"] = "AGB(year) × source_pool_2010 / AGB_2010"
-            source["resolution_m"] = max(
-                int(source_plan["agb"].get("resolution_m") or 0),
-                int(meta.get("resolution") or 0),
-            ) or None
-            source["name"] = meta.get("name", dataset)
-            source["source_url"] = meta.get("source_url") or meta.get("gee_id")
-            source["coverage_type"] = source_plan["agb"].get("coverage_type", "wall_to_wall")
-            source["method"] = meta.get("description", "")
-            continue
-        source.update(
-            name=meta.get("name", dataset),
-            resolution_m=meta.get("resolution"),
-            source_url=meta.get("source_url") or meta.get("gee_id"),
-            coverage_type=("sampled_footprints" if dataset == "GEDI_L4A_MONTHLY" else "wall_to_wall"),
-            method=meta.get("description", ""),
+        if pool == "agb":
+            fallback_meta = get_dataset_meta(source["fallback_dataset"], source["fallback_source_year"])
+            resolutions = [meta.get("resolution"), fallback_meta.get("resolution")]
+            source.update(
+                name=meta.get("name", dataset),
+                fallback_source=source["fallback_dataset"],
+                resolution_m=max(int(value) for value in resolutions if value) or None,
+                source_url=meta.get("source_url") or meta.get("gee_id"),
+                fallback_source_url=fallback_meta.get("source_url") or fallback_meta.get("gee_id"),
+                coverage_type="annual_wall_to_wall_with_baseline_gap_fill",
+                method="CTrees annual AGB at 100 m; NASA/ORNL 2010 fills masked pixels. 2026 uses the 2025 layer.",
+            )
+        elif pool == "bgb":
+            source.update(
+                name=meta.get("name", dataset),
+                fallback_model=source["fallback_model"],
+                resolution_m=max(int(meta.get("resolution") or 0), int(source_plan["agb"].get("resolution_m") or 300)) or None,
+                source_url=meta.get("source_url") or meta.get("gee_id"),
+                coverage_type="ORNL_ratio_with_IPCC_fallback_in_Hansen_2010_forest_domain",
+                method="Annual AGB × NASA/ORNL BGB:AGB ratio; IPCC 2019 Asian tropical root-to-shoot ratio fills gaps. Zero outside the Hansen 2010 forest domain.",
+            )
+        elif pool == "soc":
+            fallback_meta = get_dataset_meta(source["fallback_dataset"], source["fallback_source_year"])
+            source.update(
+                name=meta.get("name", dataset),
+                fallback_source=source["fallback_dataset"],
+                resolution_m=max(int(meta.get("resolution") or 0), int(fallback_meta.get("resolution") or 0)) or None,
+                source_url=meta.get("source_url") or meta.get("gee_id"),
+                fallback_source_url=fallback_meta.get("source_url") or fallback_meta.get("gee_id"),
+                coverage_type="OpenLandMap_with_SoilGrids_gap_fill",
+                method="OpenLandMap modeled 0–30 cm stock; SoilGrids v2 0–30 cm stock fills masked pixels. Both are static or period-based soil estimates, not annual field observations.",
+            )
+        else:
+            source.update(
+                name=meta.get("name", dataset),
+                resolution_m=max(1000, int(meta.get("resolution") or 0)),
+                source_url=meta.get("source_url") or meta.get("gee_id"),
+                coverage_type="climate_elevation_proxy_in_Hansen_2010_forest_domain",
+                method="Annual AGB × UNFCCC AR-TOOL12 climate/elevation factors; zero outside the Hansen 2010 forest domain. Proxy, not direct litter/deadwood measurement.",
+            )
+        source["resolution_requirement_m"] = 50
+        source["meets_resolution_requirement"] = bool(
+            source.get("resolution_m") and source["resolution_m"] <= 50
         )
     return bands, source_plan
 
@@ -759,12 +873,16 @@ def _carbon_pool_values(properties, source_plan):
         total = properties.get(f"{pool}_total_mg_c")
         valid_area = float(valid_area) if valid_area is not None else 0.0
         total = float(total) if total is not None else 0.0
+        fallback_area = properties.get(f"{pool}_fallback_area_ha")
+        fallback_area = float(fallback_area) if fallback_area is not None else 0.0
         values[f"{pool}_mg_c_ha"] = total / valid_area if valid_area > 0 else None
         values[f"{pool}_total_mg_c"] = total if valid_area > 0 else None
         values.setdefault("carbon_pool_sources", {})[pool] = {
             **source_plan[pool],
             "valid_area_ha": valid_area,
             "valid_coverage_percent": None,
+            "fallback_area_ha": fallback_area,
+            "fallback_coverage_percent": None,
         }
     return values
 
@@ -1223,7 +1341,15 @@ def run_batch(data):
                         source["valid_coverage_percent"] = (
                             min(100, source["valid_area_ha"] / area_ha * 100) if area_ha else None
                         )
-                        source["total_scope"] = "sampled_valid_area" if source.get("coverage_type") == "sampled_footprints" else "valid_raster_area"
+                        source["fallback_coverage_percent"] = (
+                            min(100, source["fallback_area_ha"] / area_ha * 100)
+                            if area_ha else None
+                        )
+                        source["total_scope"] = (
+                            "administrative_area_with_modelled_zero_outside_domain"
+                            if "Hansen_2010_forest_domain" in str(source.get("coverage_type"))
+                            else "valid_raster_area"
+                        )
                     row = {
                         **candidate,
                         "area_ha": area_ha,

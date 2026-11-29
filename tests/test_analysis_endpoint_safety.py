@@ -296,7 +296,9 @@ def test_carbon_local_internal_error_does_not_expose_exception(monkeypatch):
         raise RuntimeError("private-upstream-token")
 
     monkeypatch.setattr(carbon_service, "analyze_carbon_local", fail)
-    app.dependency_overrides[get_current_app_viewer] = lambda: object()
+    # The asynchronous job owner tag needs an `id`; a bare object no longer
+    # models an authenticated viewer after the route switched to job snapshots.
+    app.dependency_overrides[get_current_app_viewer] = lambda: SimpleNamespace(id=1)
     app.dependency_overrides[get_db] = lambda: object()
     app.dependency_overrides[carbon.router.dependencies[0].dependency] = lambda: None
     try:

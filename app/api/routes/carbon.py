@@ -71,12 +71,13 @@ def export_carbon_statistics_csv(
     snapshot = db.get(CarbonAnalysisSnapshot, analysis_id)
     if snapshot is None or snapshot.owner_key != job_owner_key(viewer):
         raise HTTPException(status_code=404, detail="Analisis tidak ditemukan.")
-    document = dict(snapshot.snapshot or {})
+    document = dict(snapshot.snapshot) if isinstance(snapshot.snapshot, dict) else {}
     if carbon_snapshot_service.snapshot_sha256(document) != snapshot.sha256:
         raise HTTPException(status_code=409, detail="Snapshot statistik tidak lolos pemeriksaan integritas.")
     document["_snapshot_sha256"] = snapshot.sha256
     csv_bytes = carbon_snapshot_service.build_statistics_csv(document)
-    parameters = document.get("parameters") if isinstance(document.get("parameters"), dict) else {}
+    parameters_value = document.get("parameters")
+    parameters = dict(parameters_value) if isinstance(parameters_value, dict) else {}
     filename = carbon_snapshot_service.safe_csv_filename(
         parameters.get("aoi_name") or parameters.get("analysis_area_name"), analysis_id
     )

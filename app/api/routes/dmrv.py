@@ -330,20 +330,33 @@ def export_carbon_snapshot_csv(
     if not _analysis_visible(db, viewer, "analysis.carbon"):
         raise DmrvError(403, "feature_forbidden", "Akses fitur analisis karbon tidak diizinkan.")
 
-    context = (snapshot.inputs or {}).get("context", {})
-    result = snapshot.outputs or {}
-    mrv = result.get("carbon_mrv") if isinstance(result.get("carbon_mrv"), dict) else {}
-    estimate = mrv.get("estimate") if isinstance(mrv.get("estimate"), dict) else {}
-    calibration = mrv.get("calibration") if isinstance(mrv.get("calibration"), dict) else {}
-    validation = mrv.get("validation") if isinstance(mrv.get("validation"), dict) else {}
-    segmentation = mrv.get("segmentation") if isinstance(mrv.get("segmentation"), dict) else {}
-    review = mrv.get("review") if isinstance(mrv.get("review"), dict) else {}
+    inputs = snapshot.inputs if isinstance(snapshot.inputs, dict) else {}
+    context_value = inputs.get("context")
+    context = context_value if isinstance(context_value, dict) else {}
+    result = snapshot.outputs if isinstance(snapshot.outputs, dict) else {}
+    mrv_value = result.get("carbon_mrv")
+    mrv = mrv_value if isinstance(mrv_value, dict) else {}
+    estimate_value = mrv.get("estimate")
+    estimate = estimate_value if isinstance(estimate_value, dict) else {}
+    calibration_value = mrv.get("calibration")
+    calibration = calibration_value if isinstance(calibration_value, dict) else {}
+    validation_value = mrv.get("validation")
+    validation = validation_value if isinstance(validation_value, dict) else {}
+    segmentation_value = mrv.get("segmentation")
+    segmentation = segmentation_value if isinstance(segmentation_value, dict) else {}
+    review_value = mrv.get("review")
+    review = review_value if isinstance(review_value, dict) else {}
     current_review = _snapshot_review_status(db, project_id, snapshot.id)
-    accounting = mrv.get("accounting") if isinstance(mrv.get("accounting"), dict) else {}
-    registry = mrv.get("registry") if isinstance(mrv.get("registry"), dict) else {}
-    carbon = result.get("carbon_estimated") if isinstance(result.get("carbon_estimated"), dict) else {}
-    stats = carbon.get("statistics") if isinstance(carbon.get("statistics"), dict) else {}
-    area = result.get("area_info") if isinstance(result.get("area_info"), dict) else {}
+    accounting_value = mrv.get("accounting")
+    accounting = accounting_value if isinstance(accounting_value, dict) else {}
+    registry_value = mrv.get("registry")
+    registry = registry_value if isinstance(registry_value, dict) else {}
+    carbon_value = result.get("carbon_estimated")
+    carbon = carbon_value if isinstance(carbon_value, dict) else {}
+    statistics_value = carbon.get("statistics")
+    stats = statistics_value if isinstance(statistics_value, dict) else {}
+    area_value = result.get("area_info")
+    area = area_value if isinstance(area_value, dict) else {}
     fields = [
         "project_id", "monitoring_period_id", "result_version", "snapshot_id", "snapshot_sha256",
         "methodology_id", "methodology_version", "pool", "source_dataset", "source_year",
@@ -352,15 +365,21 @@ def export_carbon_snapshot_csv(
         "segmentation_status", "registry_status", "mrv_reviewer", "mrv_reviewed_at", "mrv_review_reason",
         "mean", "std_dev", "min", "max", "total_carbon_tons", "unit",
     ]
+    provenance_value = context.get("carbon_provenance")
+    provenance = provenance_value if isinstance(provenance_value, dict) else {}
+    methodology_value = provenance.get("methodology")
+    methodology = methodology_value if isinstance(methodology_value, dict) else {}
+    period_value = context.get("period")
+    period = period_value if isinstance(period_value, dict) else {}
     mrv_method = accounting.get("methodology_id")
     if mrv_method is None:
-        mrv_method = (context.get("carbon_provenance", {}).get("methodology") or {}).get("methodology_id")
+        mrv_method = methodology.get("methodology_id")
     mrv_version = accounting.get("methodology_version")
     if mrv_version is None:
-        mrv_version = (context.get("carbon_provenance", {}).get("methodology") or {}).get("methodology_version")
+        mrv_version = methodology.get("methodology_version")
     row = {
         "project_id": project_id,
-        "monitoring_period_id": (context.get("period") or {}).get("id"),
+        "monitoring_period_id": period.get("id"),
         "result_version": snapshot.snapshot_hash,
         "snapshot_id": snapshot.id,
         "snapshot_sha256": snapshot.snapshot_hash,
