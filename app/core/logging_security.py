@@ -29,8 +29,20 @@ class SecretRedactingFilter(logging.Filter):
 
     def filter(self, record: logging.LogRecord) -> bool:
         try:
-            record.msg = redact_log_text(record.getMessage())
-            record.args = ()
+            if (
+                record.name == "uvicorn.access"
+                and isinstance(record.args, tuple)
+                and len(record.args) == 5
+            ):
+                # Uvicorn's formatter unpacks (client, method, path, http_version, status)
+                # from ``args``. Flattening them into ``msg`` would raise ValueError for
+                # every request, so redact each string argument in place instead.
+                record.args = tuple(
+                    redact_log_text(arg) if isinstance(arg, str) else arg for arg in record.args
+                )
+            else:
+                record.msg = redact_log_text(record.getMessage())
+                record.args = ()
         except Exception:  # noqa: BLE001 - a logging safeguard must never disrupt request handling
             record.msg = "Log message omitted because it could not be sanitized"
             record.args = ()
