@@ -47,6 +47,7 @@ jobs:
           DATABASE_URL: postgresql+psycopg://savegeo_ci:postgres@127.0.0.1:5432/savegeo_ci
           WORKSPACE_TEST_DATABASE_URL: postgresql+psycopg://savegeo_ci:postgres@127.0.0.1:5432/savegeo_ci
           DMRV_TEST_DATABASE_URL: postgresql+psycopg://savegeo_ci:postgres@127.0.0.1:5432/savegeo_ci
+          MIGRATION_TEST_ADMIN_URL: postgresql+psycopg://savegeo_ci:postgres@127.0.0.1:5432/postgres
         run: |
           python scripts/write_build_metadata.py --output build-metadata.json
           python scripts/validate_build_metadata.py build-metadata.json --expected-environment ci

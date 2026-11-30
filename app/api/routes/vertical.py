@@ -32,4 +32,4 @@ def convert_elevation(request: ElevationConversionRequest, _viewer: object = Dep
     try:
         return convert_ellipsoidal_to_orthometric(**request.model_dump())
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail={"code": "VERTICAL_CONVERSION_FAILED", "message": str(exc)}) from exc
+        raise HTTPException(status_code=422, detail={"code": "vertical_conversion_failed", "message": str(exc)}) from exc

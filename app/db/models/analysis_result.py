@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import datetime as dt
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import UniqueConstraint, Boolean, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -16,9 +16,10 @@ from app.db.base import Base
 
 class AnalysisResult(Base):
     __tablename__ = "analysis_results"
+    __table_args__ = (UniqueConstraint("run_id"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    run_id: Mapped[int] = mapped_column(ForeignKey("analysis_runs.id", ondelete="CASCADE"), nullable=False, unique=True, index=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("analysis_runs.id", ondelete="CASCADE"), nullable=False, index=True)
     tile_url: Mapped[str | None] = mapped_column(String(1000))
     statistics: Mapped[dict | None] = mapped_column(JSONB)  # model-specific shape, see spec section 9
     features: Mapped[dict | None] = mapped_column(JSONB)  # GeoJSON FeatureCollection, nullable

@@ -3,7 +3,7 @@ from __future__ import annotations
 import datetime as dt
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String
+from sqlalchemy import UniqueConstraint, Boolean, DateTime, ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -19,11 +19,12 @@ if TYPE_CHECKING:
 
 class AdminUser(Base):
     __tablename__ = "admin_users"
+    __table_args__ = (UniqueConstraint("username"),)
     if TYPE_CHECKING:
         _mfa_verified_at: int | None  # request context, deliberately absent from ORM metadata
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    username: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    username: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     full_name: Mapped[str | None] = mapped_column(String(160))
     email: Mapped[str | None] = mapped_column(String(128), unique=True)
     password_hash: Mapped[str] = mapped_column(String(256), nullable=False)

@@ -35,6 +35,7 @@ from app.core.logging_security import install_secret_redaction
 from app.core.version import get_product_version
 from app.core.cors import setup_cors
 from app.core.http import SecurityHeadersMiddleware, problem_instance
+from app.core.problem import PROBLEM_RESPONSES, is_registered_code, status_code_name
 from app.db.session import SessionLocal
 from app.services import gee_service
 from app.services.arcgis_service import configure_arcgis_from_db
@@ -68,6 +69,7 @@ app = FastAPI(
     description="Carbon stock, vegetation, land cover, and disaster analysis platform - FastAPI + Supabase Postgres backend.",
     version=get_product_version(),
     lifespan=lifespan,
+    responses=PROBLEM_RESPONSES,
     docs_url=None,
     redoc_url=None,
     openapi_url=None,
@@ -146,25 +148,10 @@ def _problem_response(
     """Return RFC 9457-compatible JSON while retaining the legacy ``error`` key."""
     instance = problem_instance(request)
     detail_text = detail if isinstance(detail, str) else "Request failed"
-    code = {
-        400: "bad_request",
-        401: "unauthorized",
-        403: "forbidden",
-        404: "not_found",
-        405: "method_not_allowed",
-        409: "conflict",
-        413: "payload_too_large",
-        422: "validation_error",
-        429: "rate_limited",
-        500: "internal_error",
-        501: "not_implemented",
-        502: "upstream_error",
-        503: "service_unavailable",
-        504: "upstream_timeout",
-    }.get(status_code, f"http_{status_code}")
+    code = status_code_name(status_code)
     if isinstance(detail, dict):
         candidate = detail.get("code")
-        if isinstance(candidate, str) and candidate.replace("_", "").isalnum() and len(candidate) <= 80:
+        if isinstance(candidate, str) and candidate.replace("_", "").isalnum() and len(candidate) <= 80 and is_registered_code(candidate):
             code = candidate
         if status_code < 500 and isinstance(detail.get("message"), str):
             detail_text = detail["message"]
