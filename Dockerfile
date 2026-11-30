@@ -111,6 +111,13 @@ RUN tar -C /usr/local -xf /tmp/python-runtime.tar \
 COPY --from=builder /opt/venv /opt/venv
 COPY --from=samgeo-builder /opt/samgeo /opt/samgeo
 COPY --from=granite-builder /opt/granite /opt/granite
+# Pin Granite's venv to its Python 3.12 interpreter. The final image also carries
+# the API's Python 3.11 runtime, so the generic /usr/local/bin/python shim
+# would otherwise run Granite packages under the wrong interpreter.
+RUN ln -sf /usr/local/bin/python3.12 /opt/granite/bin/python \
+    && ln -sf python /opt/granite/bin/python3 \
+    && ln -sf python /opt/granite/bin/python3.12 \
+    && /opt/granite/bin/python -c "import sys; assert sys.version_info[:2] == (3, 12), sys.version; import numpy; from terratorch.cli_tools import LightningInferenceModel; import torch, torchvision; print(numpy.__version__, torch.__version__, torchvision.__version__)"
 ENV SAMGEO_PYTHON=/opt/samgeo/bin/python
 RUN /opt/samgeo/bin/python -c "from samgeo import SamGeo; from transformers import AutoProcessor, AutoModelForZeroShotObjectDetection; from torchvision.ops import nms"
 
