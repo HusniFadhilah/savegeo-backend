@@ -18,7 +18,27 @@ def main() -> int:
             checkpoint_path,
             json.loads(dataset_bands_json),
         )
-        model.eval()
+        # LightningInferenceModel wraps the LightningModule; it is not itself
+        # a torch.nn.Module. Put the underlying model in eval mode.
+        inference_model = getattr(model, "model", model)
+        eval_method = getattr(inference_model, "eval", None)
+        if callable(eval_method):
+            eval_method()
+
+        # The published training config includes rich progress and training
+        # callbacks. They are not useful for batch inference and RichProgressBar
+        # fails in this non-interactive worker process. Keep inference single
+        # process so small AOIs do not pay for spawning many data workers.
+        trainer = getattr(model, "trainer", None)
+        if trainer is not None:
+            trainer.enable_progress_bar = False
+            callbacks = getattr(trainer, "callbacks", None)
+            if isinstance(callbacks, list):
+                callbacks.clear()
+        datamodule = getattr(model, "datamodule", None)
+        if datamodule is not None and hasattr(datamodule, "num_workers"):
+            datamodule.num_workers = 0
+
         with torch.inference_mode():
             results, filenames = model.inference_on_dir(input_dir)
         if len(results) != 1 or len(filenames) != 1:

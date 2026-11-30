@@ -115,6 +115,8 @@ granite-biomass = [
     "filelock>=4.2.1",
     "fsspec>=2026.6.0",
     "geopandas>=1.1.2",
+    "jsonargparse[signatures]>=4.27.7",
+    "tensorboard>=2.14",
 ]
 segmentation = [
     "torch==2.13.0",
