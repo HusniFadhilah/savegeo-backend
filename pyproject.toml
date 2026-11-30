@@ -107,6 +107,7 @@ cams = [
     "netCDF4>=1.6.5",
 ]
 granite-biomass = [
+    "numpy==2.5.5",
     "torch==2.13.0",
     "torchvision==0.28.0",
     "terratorch==1.2.13",
