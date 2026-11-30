@@ -22,6 +22,7 @@ from fastapi import HTTPException
 
 from app.core.config import Settings
 from app.core.client_ip import get_client_ip
+from app.core.problem import status_code_name
 
 _REQUEST_ID = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 # dMRV field-data uploads: 10 MB file + multipart overhead. The route re-checks the file itself; this
@@ -66,19 +67,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
                 "instance": problem_instance(request),
                 "request_id": getattr(request.state, "request_id", None),
                 "error": detail,
-                "code": {
-                    400: "bad_request",
-                    401: "unauthorized",
-                    403: "forbidden",
-                    404: "not_found",
-                    413: "payload_too_large",
-                    422: "validation_error",
-                    429: "rate_limited",
-                    500: "internal_error",
-                    502: "upstream_error",
-                    503: "service_unavailable",
-                    504: "upstream_timeout",
-                }.get(status_code, f"http_{status_code}"),
+                "code": status_code_name(status_code),
             },
             headers=headers,
             media_type="application/problem+json",

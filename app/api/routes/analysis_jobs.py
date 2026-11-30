@@ -831,7 +831,7 @@ def _create_analysis_job_sync(request: Request, data: dict[str, Any], viewer: Ap
     except ValueError as exc:
         db.rollback()
         _job_slots.release()
-        raise HTTPException(status_code=422, detail={"code": "INVALID_DATETIME", "message": str(exc)}) from exc
+        raise HTTPException(status_code=422, detail={"code": "invalid_datetime", "message": str(exc)}) from exc
     except Exception:
         _job_slots.release()
         raise
