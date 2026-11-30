@@ -81,7 +81,7 @@ def _download_official_asset(destination: Path, filename: str, *, max_bytes: int
     try:
         response = public_http.download_to_file(
             url, temp_path, max_bytes=max_bytes,
-            allowed_redirect_hosts={"huggingface.co", "xethub.hf.co"},
+            allowed_redirect_hosts={"huggingface.co", "xethub.hf.co", "cdn.hf.co"},
             timeout=(20, 300), headers={"User-Agent": "SAVEGEO/IBM-Granite-setup"},
         )
         response.raise_for_status()
