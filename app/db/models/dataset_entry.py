@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import datetime as dt
 
-from sqlalchemy import Boolean, DateTime, Integer, String, Text
+from sqlalchemy import UniqueConstraint, Boolean, DateTime, Integer, String, Text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -24,9 +24,10 @@ class DatasetEntry(Base):
     """
 
     __tablename__ = "datasets"
+    __table_args__ = (UniqueConstraint("key"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    key: Mapped[str] = mapped_column(String(128), unique=True, nullable=False, index=True)
+    key: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
     module: Mapped[str] = mapped_column(String(32), nullable=False)  # carbon|landcover|vegetation|maps
     provider_type: Mapped[str] = mapped_column(String(64), nullable=False)
     name: Mapped[str | None] = mapped_column(String(255))

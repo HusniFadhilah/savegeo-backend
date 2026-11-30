@@ -33,9 +33,10 @@ class CarbonFieldObservation(Base):
 
 class CarbonCalibrationDataset(Base):
     __tablename__ = "carbon_calibration_datasets"
+    __table_args__ = (UniqueConstraint("dataset_id"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    dataset_id: Mapped[str] = mapped_column(String(128), unique=True, index=True, nullable=False)
+    dataset_id: Mapped[str] = mapped_column(String(128), index=True, nullable=False)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     manifest: Mapped[dict] = mapped_column(JSONB, nullable=False)
     access_classification: Mapped[str] = mapped_column(String(32), nullable=False, default="restricted")
@@ -247,9 +248,10 @@ class CarbonCalibrationRun(Base):
 
 class CarbonCalibrationModel(Base):
     __tablename__ = "carbon_calibration_models"
+    __table_args__ = (UniqueConstraint("model_id"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    model_id: Mapped[str] = mapped_column(String(128), unique=True, index=True, nullable=False)
+    model_id: Mapped[str] = mapped_column(String(128), index=True, nullable=False)
     dataset_pk: Mapped[int] = mapped_column(
         ForeignKey("carbon_calibration_datasets.id", ondelete="CASCADE"), index=True
     )

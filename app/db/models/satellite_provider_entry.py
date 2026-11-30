@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import datetime as dt
 
-from sqlalchemy import Boolean, DateTime, Integer, String, Text
+from sqlalchemy import UniqueConstraint, Boolean, DateTime, Integer, String, Text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -27,9 +27,10 @@ class SatelliteProviderEntry(Base):
     """
 
     __tablename__ = "satellite_providers"
+    __table_args__ = (UniqueConstraint("key"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    key: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    key: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     name: Mapped[str | None] = mapped_column(String(255))
     provider: Mapped[str | None] = mapped_column(String(255))
     resolution_label: Mapped[str | None] = mapped_column(String(128))

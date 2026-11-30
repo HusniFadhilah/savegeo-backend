@@ -30,7 +30,7 @@ class AnalysisOutput(Base):
     feature_count: Mapped[int | None] = mapped_column(Integer)
     metadata_json: Mapped[dict] = mapped_column("metadata", JSONB, nullable=False, default=dict)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
-    status: Mapped[str] = mapped_column(String(20), nullable=False, default="completed")
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="completed", index=True)
     expires_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: dt.datetime.now(dt.UTC), nullable=False

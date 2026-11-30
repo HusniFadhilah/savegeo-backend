@@ -3,7 +3,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, String, Text
+from sqlalchemy import UniqueConstraint, Boolean, DateTime, ForeignKey, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -11,9 +11,10 @@ from app.db.base import Base
 
 class SystemConfig(Base):
     __tablename__ = "system_config"
+    __table_args__ = (UniqueConstraint("key"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    key: Mapped[str] = mapped_column(String(128), unique=True, nullable=False, index=True)
+    key: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
     value: Mapped[str | None] = mapped_column(Text)
     value_type: Mapped[str] = mapped_column(String(16), default="string")  # string|int|float|bool|json
     category: Mapped[str] = mapped_column(String(64), default="general")

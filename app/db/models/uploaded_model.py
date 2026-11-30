@@ -3,7 +3,7 @@ from __future__ import annotations
 import datetime as dt
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, String, Text, text
+from sqlalchemy import UniqueConstraint, Boolean, DateTime, Float, ForeignKey, Index, String, Text, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -15,14 +15,14 @@ if TYPE_CHECKING:
 
 class UploadedModel(Base):
     __tablename__ = "uploaded_models"
-    __table_args__ = (
+    __table_args__ = (UniqueConstraint("name"), 
         Index("ix_models_active_type_id", "is_active", "model_type", "id"),
         Index("uq_uploaded_models_default_type", "model_type", unique=True,
               postgresql_where=text("is_default IS TRUE"), sqlite_where=text("is_default = 1")),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    name: Mapped[str] = mapped_column(String(255), unique=True, nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
     display_name: Mapped[str] = mapped_column(String(255), nullable=False)
     model_type: Mapped[str] = mapped_column(String(50), nullable=False)  # carbon|vegetation|landcover
     algorithm: Mapped[str | None] = mapped_column(String(100))

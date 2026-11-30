@@ -19,7 +19,7 @@ class Field(Base):
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     geojson: Mapped[dict] = mapped_column(JSONB().with_variant(JSON(), "sqlite"), nullable=False)
     area_ha: Mapped[float] = mapped_column(Float, nullable=False)
-    commodity: Mapped[str] = mapped_column(String(50), nullable=False)
+    commodity: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
     variety: Mapped[str | None] = mapped_column(String(100))
     planting_date: Mapped[dt.date | None] = mapped_column(Date)
     season_label: Mapped[str | None] = mapped_column(String(50))
