@@ -147,7 +147,7 @@ def main() -> None:
                 # plot_pk is assigned after the FieldPlot is created below.
                 tree_records.append((tree, calculated))
 
-            for tree, calculated in tree_records:
+            for _tree, calculated in tree_records:
                 totals["agb_kg_plot"] += calculated["agb_kg"]
                 totals["bgb_kg_plot"] += calculated["bgb_kg"]
                 totals["carbon_agb_kg_plot"] += calculated["carbon_agb_kg"]

@@ -10,6 +10,7 @@ regexes = [
   '''JWT_SECRET_KEY=change_''',
   '''NASA_FIRMS_MAP_KEY=$''',
   '''sentinel5p_ch4''',
+  '''soil_carbon_and_vmd0051''',
   '''copernicus_s2_l2a''',
   '''copernicus_s2_l1c''',
   '''gedi_l4a_monthly_direct_s2_dem_landcover_2021''',

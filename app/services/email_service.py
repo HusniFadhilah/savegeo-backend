@@ -41,6 +41,7 @@ def _smtp_send(message: EmailMessage, request_id: str | None = None) -> None:
 
     try:
         encryption = settings.mail_encryption.strip().lower()
+        smtp_client: smtplib.SMTP
         if encryption in {"ssl", "smtps"}:
             smtp_client = smtplib.SMTP_SSL(
                 settings.mail_host,

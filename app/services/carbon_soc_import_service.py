@@ -8,7 +8,7 @@ import io
 import math
 import re
 from collections import OrderedDict
-from typing import Any
+from typing import Any, Literal, overload
 
 
 class SOCImportError(ValueError):
@@ -35,6 +35,14 @@ _COLUMN_ALIASES = {
 
 def _header_key(value: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", value.strip().lstrip("\ufeff").lower()).strip("_")
+
+
+@overload
+def _number(value: str | None, *, field: str, row_number: int, required: Literal[True] = True) -> float: ...
+
+
+@overload
+def _number(value: str | None, *, field: str, row_number: int, required: Literal[False]) -> float | None: ...
 
 
 def _number(value: str | None, *, field: str, row_number: int, required: bool = True) -> float | None:
