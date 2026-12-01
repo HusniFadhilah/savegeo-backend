@@ -20,6 +20,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
 from fastapi import HTTPException
 
+from app.core import observability
 from app.core.config import Settings
 from app.core.client_ip import get_client_ip
 from app.core.problem import status_code_name
@@ -173,6 +174,26 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         supplied = request.headers.get("X-Request-ID", "")
         request_id = supplied if _REQUEST_ID.fullmatch(supplied) else str(uuid.uuid4())
         request.state.request_id = request_id
+        trace_id = observability.parse_traceparent(request.headers.get("traceparent")) or observability.new_trace_id()
+        request.state.trace_id = trace_id
+        id_token = observability.request_id_var.set(request_id)
+        trace_token = observability.trace_id_var.set(trace_id)
+        started = time.perf_counter()
+        try:
+            return await self._dispatch(request, call_next, request_id, trace_id, started)
+        finally:
+            observability.request_id_var.reset(id_token)
+            observability.trace_id_var.reset(trace_token)
+
+    def _route_label(self, request: Request, route: object) -> str:
+        """Matched route template; the router-relative path gets the API prefix back."""
+        path = getattr(route, "path", None)
+        if not path:
+            return "unmatched"
+        prefix = self.settings.api_prefix
+        return path if path.startswith(prefix + "/") else f"{prefix}{path}"
+
+    async def _dispatch(self, request: Request, call_next, request_id: str, trace_id: str, started: float) -> Response:
 
         quota_error = None
         try:
@@ -202,6 +223,12 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         if request.url.path.startswith(self.settings.api_prefix + "/") or request.url.path in {"/docs", "/redoc", "/openapi.json"}:
             response.headers["Cache-Control"] = "no-store"
         response.headers["X-Request-ID"] = request_id
+        response.headers["traceparent"] = observability.format_traceparent(trace_id)
+        route = request.scope.get("route")
+        observability.record_http(
+            request.method, self._route_label(request, route), response.status_code,
+            time.perf_counter() - started,
+        )
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"

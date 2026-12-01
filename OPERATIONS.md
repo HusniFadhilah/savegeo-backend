@@ -291,3 +291,41 @@ Field prediction requests now commit to `carbon_calibration_runs` and return imm
 ### GEE model review and activation
 
 Configured custom land-cover classifier assets are now registered as immutable `UploadedModel` releases with a config checksum. `POST /api/admin/landcover-models/releases/{id}/evaluate` samples the exact GEE release at independent holdout locations, computes confusion-matrix metrics on the server, retains holdout data encrypted, and records split/source declarations. The existing request-review, independent-review, and activate routes apply to these releases. Custom GEE asset serving fails closed until approval and activation; analysis jobs pin the active release id, version, artifact hash, and approval digest. Built-in upstream reference products remain code/data adapters and do not claim field validation; custom GEE providers need a server-side evaluation adapter before activation is supported.
+
+### Metrics, trace context, and structured logs (C-10)
+
+`GET /api/admin/metrics` (permission `config.read`) returns Prometheus text with
+`savegeo_http_requests_total`, `savegeo_http_request_duration_seconds_{sum,count}`
+(labelled by route template, never raw path), `savegeo_integration_calls_total`
+and `savegeo_integration_duration_seconds_sum` per integration, and
+`savegeo_fallback_total{integration,reason}` for every use of a degraded path
+(secondary AI provider, static AI reply, remote boundary layer, public Chloris
+tiles, Earth Engine credential failover). Each process writes a snapshot to
+`METRICS_DIR` (`/app/var/metrics` in production) and the endpoint sums the fresh
+ones, so API and workers appear together.
+
+Every response carries a W3C `traceparent` header (an incoming valid one is
+honoured) and `X-Request-ID`; both ids are on each log line. Production sets
+`LOG_FORMAT=json` so logs are one JSON object per line. There is no external
+trace collector: correlation is by `trace_id`/`request_id` in the logs.
+
+### Credential inventory and secrets at rest (R-9)
+
+Provider API keys and key-pool entries in `system_config` are sealed with the
+operator keyring (`enc:v1:` prefix). Legacy plaintext rows stay readable until
+sealed. Inventory, then seal, from the deployed backend directory:
+
+    docker compose -f docker-compose.prod.yml exec -T api python -m scripts.credential_inventory
+    docker compose -f docker-compose.prod.yml exec -T api python -m scripts.encrypt_config_secrets          # dry run
+    docker compose -f docker-compose.prod.yml exec -T api python -m scripts.encrypt_config_secrets --apply
+
+The inventory prints names, state (`sealed`/`plaintext`/`env`/`missing`), age, and
+the next action; it never prints a value. `provider_rotation_required` means only
+the provider account owner can reissue the key; sealing does not replace that.
+
+### Paged list endpoints and error codes (C-7, C-3)
+
+Lists that grow with data accept `limit` (default 500, max 1000) and `offset`; the
+body shape is unchanged and `X-Total-Count`/`X-Next-Offset` carry the totals.
+After editing `app/core/problem.py`, run `python -m scripts.export_error_codes`
+and copy `app/core/error_codes.json` to the frontend `src/services/apiErrorCodes.json`.

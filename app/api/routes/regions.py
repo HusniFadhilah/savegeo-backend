@@ -19,6 +19,7 @@ from collections import OrderedDict
 from threading import Lock, BoundedSemaphore
 from pathlib import Path
 
+from app.core import observability
 from app.core.public_http import public_http as requests
 from fastapi import APIRouter, HTTPException, Query
 from shapely.geometry import shape as shapely_shape
@@ -197,6 +198,7 @@ def _fallback_admin_geometry(
     pum_code = _pum_code(digits)
     if not pum_code:
         return None
+    observability.record_fallback("region_boundary", "remote_boundary_layer")
     params = {
         "where": f"{code_field}='{digits}' OR {pum_field}='{pum_code}'",
         "outFields": f"{code_field},{pum_field},{parent_field},kdbbps,kdcbps,kdebps,namobj,wadmkd,wadmkc,wadmkk,wadmpr,metadata,uupp",
