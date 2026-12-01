@@ -25,6 +25,9 @@ from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import PlainTextResponse
+from app.core import observability
+from app.core.pagination import PageWindow, page_window, paginate_list, paginate_query
 from sqlalchemy import MetaData, Table, inspect as sa_inspect, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -296,7 +299,8 @@ def reset_password(payload: PasswordResetRequest, db: Session = Depends(get_db))
 
 # -- GEE credentials --
 @router.get("/gee/credentials")
-def list_gee_credentials(request: Request, admin: AdminUser = Depends(require_permission("credential.read")), db: Session = Depends(get_db)):
+def list_gee_credentials(request: Request, response: Response, window: PageWindow = Depends(page_window),
+                         admin: AdminUser = Depends(require_permission("credential.read")), db: Session = Depends(get_db)):
     query = db.query(GEECredential).order_by(GEECredential.uploaded_at.desc())
 
     if is_datatables_request(request):
@@ -307,7 +311,7 @@ def list_gee_credentials(request: Request, admin: AdminUser = Depends(require_pe
             searchable_columns=[GEECredential.label, GEECredential.project_id, GEECredential.client_email],
         )
 
-    creds = query.all()
+    creds = paginate_query(query, window, response)
     return {"credentials": [c.to_dict() for c in creds]}
 
 
@@ -691,6 +695,8 @@ def _compute_uploaded_model_evaluation(
 @router.get("/models")
 def admin_models_list(
     request: Request,
+    response: Response,
+    window: PageWindow = Depends(page_window),
     model_type: str | None = None,
     admin: AdminUser = Depends(require_permission("model.read")),
     db: Session = Depends(get_db),
@@ -781,7 +787,7 @@ def admin_models_list(
                 "recordsFiltered": len(filtered),
                 "data": page,
             }
-        return {"models": models}
+        return {"models": paginate_list(models, window, response)}
 
     query = db.query(UploadedModel)
     if model_type:
@@ -795,7 +801,7 @@ def admin_models_list(
             searchable_columns=[UploadedModel.name, UploadedModel.display_name, UploadedModel.algorithm, UploadedModel.model_type],
         )
 
-    models = query.all()
+    models = paginate_query(query.order_by(UploadedModel.updated_at.desc(), UploadedModel.id.desc()), window, response)
     return {"models": [m.to_dict() for m in models]}
 
 
@@ -1091,8 +1097,9 @@ def admin_import_legacy_models(admin: AdminUser = Depends(require_permission("mo
 
 # -- Admin users (RBAC) --
 @router.get("/roles")
-def list_roles(admin: AdminUser = Depends(require_permission("users.read")), db: Session = Depends(get_db)):
-    roles = db.query(Role).order_by(Role.name).all()
+def list_roles(response: Response, window: PageWindow = Depends(page_window),
+               admin: AdminUser = Depends(require_permission("users.read")), db: Session = Depends(get_db)):
+    roles = paginate_query(db.query(Role).order_by(Role.name, Role.id), window, response)
     return {"roles": [r.to_dict() for r in roles]}
 
 
@@ -1158,7 +1165,8 @@ def update_viewer_feature_settings(
 
 
 @router.get("/users")
-def admin_users_list(request: Request, admin: AdminUser = Depends(require_permission("users.read")), db: Session = Depends(get_db)):
+def admin_users_list(request: Request, response: Response, window: PageWindow = Depends(page_window),
+                     admin: AdminUser = Depends(require_permission("users.read")), db: Session = Depends(get_db)):
     query = db.query(AdminUser).order_by(AdminUser.created_at.desc())
 
     if is_datatables_request(request):
@@ -1169,7 +1177,7 @@ def admin_users_list(request: Request, admin: AdminUser = Depends(require_permis
             searchable_columns=[AdminUser.username, AdminUser.full_name, AdminUser.email],
         )
 
-    users = query.all()
+    users = paginate_query(query.order_by(AdminUser.id.desc()), window, response)
     return {"users": [u.to_dict() for u in users]}
 
 
@@ -2228,6 +2236,12 @@ async def ollama_models(admin: AdminUser = Depends(require_permission("config.re
         **catalog,
         "message": None if not catalog["error"] else ai_provider_service._MESSAGES.get(catalog["error"]),
     }
+
+
+@router.get("/metrics", response_class=PlainTextResponse)
+def admin_metrics(admin: AdminUser = Depends(require_permission("config.read"))):
+    """Prometheus text: request, integration, and fallback counters across API and workers."""
+    return PlainTextResponse(observability.render_prometheus(observability.collect()), media_type="text/plain; version=0.0.4")
 
 
 @router.get("/ai/health")

@@ -311,7 +311,7 @@ jobs:
             } > "$manifest_tmp"
             mv "$manifest_tmp" "$backup_prefix.manifest"
             export DOCKER_BUILDKIT=1
-            docker compose -f docker-compose.prod.yml build api dmrv-worker analysis-worker field-prediction-worker green-ranking-worker migrate
+            docker compose -f docker-compose.prod.yml build api dmrv-worker analysis-worker field-prediction-worker samgeo-runner green-ranking-worker migrate
             # A checkpointed ranking supervisor runs outside the API container.
             # Pause only its scheduling loop before touching the application;
             # already-running ranking workers remain alive in their own container.
@@ -411,7 +411,7 @@ jobs:
               api python -m scripts.check_auth_secret --frontend-dist /frontend-assets
             # Leave green-ranking-worker out of this update; it owns the
             # long-running checkpointed calculations and survives API releases.
-            docker compose -f docker-compose.prod.yml up -d --no-build api dmrv-worker analysis-worker field-prediction-worker
+            docker compose -f docker-compose.prod.yml up -d --no-build api dmrv-worker analysis-worker field-prediction-worker samgeo-runner
             healthy=0
             for i in $(seq 1 30); do
               if curl --fail --silent "${BACKEND_HEALTH_URL%/health}/ready" >/dev/null; then

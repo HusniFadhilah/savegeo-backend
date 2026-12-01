@@ -119,7 +119,7 @@ def run_field_prediction(db: Session, run_id: str, worker_id: str) -> None:
         item["properties"].get("observation_id"): item["properties"]
         for item in sampled.get("features", []) if isinstance(item.get("properties"), dict)
     }
-    source = f"gee:{model.name[:120]}@{str(model.version or 'unknown')[:40]}:{analysis_year}:{model.artifact_sha256[:8]}"
+    source = f"gee:{model.name[:120]}@{str(model.version or 'unknown')[:40]}:{analysis_year}:{(model.artifact_sha256 or '')[:8]}"
     saved = reused = 0
     without_pixels: list[str] = []
     snapshot_rows: list[dict] = []

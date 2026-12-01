@@ -14,6 +14,7 @@ from itertools import islice
 
 import numpy as np
 
+from app.core import observability
 from app.providers.feature_engineering_non_gee import NonGeeStack
 from app.providers.local_raster_provider import GridSpec, load_raster_to_grid
 from app.core.stac_http import BoundedStacApiIO, sign_planetary_computer_href
@@ -52,14 +53,15 @@ def search_sentinel2_items(
     Signing is deferred to read time (planetary_computer.sign() at
     load_raster_to_grid call) since signed URLs expire — don't sign upfront.
     """
-    client = _stac_client()
-    search = client.search(
-        collections=["sentinel-2-l2a"],
-        bbox=list(bbox_lonlat),
-        datetime=f"{start_date}/{end_date}",
-        query={"eo:cloud_cover": {"lt": max_cloud_cover}},
-    )
-    items = list(islice(search.items(), _MAX_STAC_ITEMS))
+    with observability.track_integration("planetary_computer_stac"):
+        client = _stac_client()
+        search = client.search(
+            collections=["sentinel-2-l2a"],
+            bbox=list(bbox_lonlat),
+            datetime=f"{start_date}/{end_date}",
+            query={"eo:cloud_cover": {"lt": max_cloud_cover}},
+        )
+        items = list(islice(search.items(), _MAX_STAC_ITEMS))
     logger.info(f"STAC search sentinel-2-l2a {bbox_lonlat} {start_date}/{end_date}: {len(items)} items")
     return items
 

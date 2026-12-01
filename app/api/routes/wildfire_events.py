@@ -12,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from fastapi.responses import FileResponse
+from app.core.pagination import PageWindow, page_window, paginate_list
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
@@ -413,6 +414,8 @@ def _stored_wildfire_data(
 
 @router.get("/events")
 def list_wildfire_events(
+    response: Response,
+    window: PageWindow = Depends(page_window),
     search: str | None = None,
     year: int | None = None,
     status: str | None = None,
@@ -436,6 +439,12 @@ def list_wildfire_events(
         events = [event for event in events if search.lower() in event.name.lower()]
     if province:
         events = [event for event in events if province in (event.province or [])]
+    # Order and slice before the per-event hotspot queries so one request never
+    # touches more than one page of events. "hotspots" ordering needs every count.
+    total_events = len(events)
+    if sort != "hotspots":
+        events = sorted(events, key=lambda event: str(event.updated_at), reverse=True)
+        events = paginate_list(events, window, response)
     items = []
     for event in events:
         # Keep the catalog endpoint quick; a public detail request refreshes
@@ -477,6 +486,7 @@ def list_wildfire_events(
         items.append(data)
     if sort == "hotspots":
         items.sort(key=lambda item: item["hotspot_count"], reverse=True)
+        items = paginate_list(items, window, response)
     else:
         items.sort(key=lambda item: str(item.get("updated_at")), reverse=True)
     return {
@@ -484,7 +494,7 @@ def list_wildfire_events(
         "updated_at": max(
             (str(item["updated_at"]) for item in items if item.get("updated_at")), default=None
         ),
-        "total": len(items),
+        "total": total_events,
     }
 
 

@@ -6,6 +6,7 @@ import datetime as dt
 import hashlib
 import logging
 import uuid
+from typing import Any, cast
 
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
@@ -20,6 +21,7 @@ from app.services.dmrv.audit import record_audit
 from app.services.dmrv.authz import Principal, authorize
 from app.services.dmrv.errors import DmrvError
 from app.services.dmrv.integrity import canonical, policy_out, retain_revision
+from app.core.typing_helpers import rows_affected
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +51,7 @@ def save_policy(
                 .where(DmrvRiskPolicy.project_id == project_id, DmrvRiskPolicy.revision == expected)
                 .values(**values)
             )
-            if changed.rowcount != 1:
+            if rows_affected(changed) != 1:
                 raise DmrvError(412, "revision_mismatch", "Jadwal berubah; muat ulang.")
             db.refresh(row)
         record_audit(
@@ -154,7 +156,7 @@ def enqueue_due(db: Session, now: dt.datetime | None = None) -> int:
     queued = 0
     for row in rows:
         kind, ident = row.updated_by.split(":")
-        principal = Principal(kind, int(ident))
+        principal = Principal(cast(Any, kind), int(ident))
         try:
             active = db.execute(
                 select(DmrvJob.id).where(

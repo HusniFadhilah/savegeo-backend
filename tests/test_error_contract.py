@@ -121,3 +121,12 @@ def test_internal_error_body_never_contains_exception_text(client):
     payload = response.json()
     assert payload["code"] == "internal_error"
     assert payload["request_id"]
+
+
+def test_exported_error_code_file_matches_the_registry():
+    """The frontend copies app/core/error_codes.json; it must never drift from app/core/problem.py."""
+    from scripts.export_error_codes import TARGET, render
+
+    assert TARGET.read_text(encoding="utf-8").replace("\r\n", "\n") == render(), (
+        "run `python -m scripts.export_error_codes` and copy app/core/error_codes.json to the frontend"
+    )

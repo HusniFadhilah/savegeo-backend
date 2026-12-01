@@ -10,6 +10,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Form, Header, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse
+from app.core.pagination import PageWindow, page_window, paginate_list
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -828,8 +829,9 @@ def create_project(
 
 
 @router.get("/projects", response_model=list[ProjectOut])
-def list_projects(viewer: User | AdminUser = Depends(get_current_app_viewer), db: Session = Depends(get_db)):
-    return projects.list_projects(db, _principal(viewer))
+def list_projects(response: Response, window: PageWindow = Depends(page_window),
+                  viewer: User | AdminUser = Depends(get_current_app_viewer), db: Session = Depends(get_db)):
+    return paginate_list(projects.list_projects(db, _principal(viewer)), window, response)
 
 
 @router.get("/projects/{project_id}/dashboard")

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Header, Response
+from app.core.pagination import PageWindow, page_window, paginate_list
 from sqlalchemy.orm import Session
 
 from app.core.security import get_current_app_viewer
@@ -22,8 +23,9 @@ router = APIRouter(
 
 
 @router.get("", response_model=list[OrganizationOut])
-def list_organizations(viewer: User | AdminUser = Depends(get_current_app_viewer), db: Session = Depends(get_db)):
-    return service.list_organizations(db, Principal.from_account(viewer))
+def list_organizations(response: Response, window: PageWindow = Depends(page_window),
+                       viewer: User | AdminUser = Depends(get_current_app_viewer), db: Session = Depends(get_db)):
+    return paginate_list(service.list_organizations(db, Principal.from_account(viewer)), window, response)
 
 
 @router.post("", response_model=OrganizationOut, status_code=201)

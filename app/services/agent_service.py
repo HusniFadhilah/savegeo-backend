@@ -21,6 +21,7 @@ from typing import Any
 from fastapi import Request
 from sqlalchemy.orm import Session
 
+from app.core import observability
 from app.core.client_ip import get_client_ip
 from app.agentic import agentic_ai, rate_limiter
 from app.agentic.geoai_tools import filter_direct_reference_layers
@@ -81,6 +82,20 @@ def build_capabilities_document(
     from app.agentic.action_catalog import application_action_catalog
     capabilities["application_actions"] = application_action_catalog(allowed_features)
     return capabilities
+
+
+
+def internal_client(app: Any, headers: dict[str, str]):
+    """Synchronous in-process HTTP client bound to the app.
+
+    ``httpx.ASGITransport`` is async-only and cannot back a synchronous
+    ``httpx.Client``; Starlette's ``TestClient`` is the supported sync bridge.
+    The app lifespan is deliberately not started (no ``with`` block): the server
+    already runs it.
+    """
+    from starlette.testclient import TestClient
+
+    return TestClient(app, base_url="http://internal", headers=headers, raise_server_exceptions=False)
 
 
 def run_agent_analyze(
@@ -144,11 +159,8 @@ def run_agent_analyze(
 
     execute = bool(payload.get("execute", False))
     if execute:
-        import httpx
-
         from app.main import app as fastapi_app
 
-        transport = httpx.ASGITransport(app=fastapi_app)
         token = request.headers.get("authorization")
         if not token:
             for cookie_name in ("savegeo_user_session", "savegeo_admin_session"):
@@ -157,8 +169,11 @@ def run_agent_analyze(
                     token = f"Bearer {cookie_value}"
                     break
         headers = {"Authorization": token} if token else {}
-        with httpx.Client(transport=transport, base_url="http://internal", headers=headers) as client:
+        client = internal_client(fastapi_app, headers)
+        try:
             response["execution"] = execute_agent_plan(plan, client)
+        finally:
+            client.close()
     else:
         response["execution"] = {
             "executed": False,
@@ -209,7 +224,7 @@ def _run_with_fallback(compute, cfg: dict, primary: tuple[str, str]) -> tuple[di
         primary_error = ConnectionError(f"provider {primary[0]} marked {cached['status']}")
     else:
         try:
-            with agentic_ai.ai_selection(*primary):
+            with agentic_ai.ai_selection(*primary), observability.track_integration(f"ai_{primary[0]}"):
                 return compute(), {"provider": primary[0], "model": primary[1], "fallback_used": False}
         except Exception as exc:  # noqa: BLE001 - classified below
             budget_fallback = isinstance(exc, AICostBudgetError) and exc.status_code == 429
@@ -220,8 +235,10 @@ def _run_with_fallback(compute, cfg: dict, primary: tuple[str, str]) -> tuple[di
             primary_error = exc
 
     if fallback and providers.check_provider_health(fallback[0], cfg, fallback[1])["status"] == "ok":
+        reason = "primary_model_over_budget" if isinstance(primary_error, AICostBudgetError) else "provider_unavailable"
+        observability.record_fallback("ai_provider", reason)
         try:
-            with agentic_ai.ai_selection(*fallback):
+            with agentic_ai.ai_selection(*fallback), observability.track_integration(f"ai_{fallback[0]}"):
                 result = compute()
         except Exception as exc:  # noqa: BLE001
             raise _AiCallError(fallback, exc) from exc

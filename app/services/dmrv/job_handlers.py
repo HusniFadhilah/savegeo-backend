@@ -15,6 +15,7 @@ import os
 import threading
 import time
 import uuid
+from typing import Any
 from collections.abc import Callable
 from dataclasses import dataclass
 from sqlalchemy import select
@@ -145,7 +146,7 @@ def run_field_summary(ctx: JobContext) -> dict:
     ctx.checkpoint()
 
     ctx.stage("compute")
-    out_plots = []
+    out_plots: list[dict[str, Any]] = []
     for plot in plots:
         visits = plot_visits(db, plot)
         if period:

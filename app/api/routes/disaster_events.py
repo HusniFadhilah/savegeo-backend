@@ -15,7 +15,8 @@ import math
 from types import SimpleNamespace
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
+from app.core.pagination import PageWindow, page_window, paginate_list
 from pydantic import BaseModel, Field
 from shapely.geometry import box, mapping, shape
 from sqlalchemy import case, func, select
@@ -344,15 +345,17 @@ def _available_analysis_counts(db: Session, events: list[DisasterEvent]) -> dict
 
 @router.get("")
 def list_disasters(
+    response: Response,
     disaster_type: str | None = None,
     year: int | None = None,
     province: str | None = None,
     severity: str | None = None,
     search: str | None = None,
+    window: PageWindow = Depends(page_window),
     viewer=Depends(get_current_disaster_viewer),
     db: Session = Depends(get_db),
 ):
-    events = disaster_repo.list_events(
+    events = paginate_list(disaster_repo.list_events(
         db,
         published_only=True,
         disaster_type=disaster_type,
@@ -360,7 +363,7 @@ def list_disasters(
         severity=severity,
         year=year,
         search=search,
-    )
+    ), window, response)
     analysis_counts = _available_analysis_counts(db, events)
     wildfire_metrics = _wildfire_metrics_by_event(db, events)
     result = []

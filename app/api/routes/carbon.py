@@ -14,6 +14,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response, StreamingResponse
 from sqlalchemy.orm import Session
 
+from app.core import observability
 from app.api.deps import require_ee
 from app.core.security import AppViewer, get_current_admin_panel, get_current_app_viewer
 from app.core.bounded_json import read_typed_json_object
@@ -351,6 +352,7 @@ def direct_carbon_reference_layer(
     except ee.EEException as exc:
         logger.warning("Earth Engine reference layer failed: %s", type(exc).__name__)
         if dataset_key == "CHLORIS_AGB_STOCK":
+            observability.record_fallback("carbon_reference_layer", "public_chloris_tiles")
             try:
                 return carbon_service.get_direct_carbon_reference_layer(
                     dataset_key,

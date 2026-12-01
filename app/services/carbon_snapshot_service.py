@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.db.models.analysis_provenance import AnalysisProvenance
 from app.db.models.carbon_analysis_snapshot import CarbonAnalysisSnapshot
+from app.core.typing_helpers import as_mapping, as_mapping_or_none
 
 SNAPSHOT_SCHEMA = "savegeo-carbon-analysis-snapshot/v1"
 CSV_COLUMNS = ("analysis_id", "pool", "field", "value", "unit", "status", "explanation")
@@ -52,7 +53,7 @@ def _layer_snapshot(value: Any) -> dict[str, Any]:
 
 def carbon_result_snapshot(result: dict[str, Any]) -> dict[str, Any]:
     """Keep stable statistics/evidence only; discard temporary map URLs and artifacts."""
-    pools = result.get("pools") if isinstance(result.get("pools"), dict) else None
+    pools = as_mapping_or_none(result.get("pools"))
     if pools:
         clean_pools = {
             str(pool): carbon_result_snapshot(value)
@@ -60,10 +61,10 @@ def carbon_result_snapshot(result: dict[str, Any]) -> dict[str, Any]:
         }
         return {"pools": clean_pools}
 
-    model_info = result.get("model_info") if isinstance(result.get("model_info"), dict) else {}
-    data_quality = result.get("data_quality") if isinstance(result.get("data_quality"), dict) else {}
-    reference = result.get("carbon_reference") if isinstance(result.get("carbon_reference"), dict) else {}
-    estimated = result.get("carbon_estimated") if isinstance(result.get("carbon_estimated"), dict) else {}
+    model_info = as_mapping(result.get("model_info"))
+    data_quality = as_mapping(result.get("data_quality"))
+    reference = as_mapping(result.get("carbon_reference"))
+    estimated = as_mapping(result.get("carbon_estimated"))
     allowed_model_keys = (
         "model_name", "model_version", "algorithm", "target_pool", "reference_dataset",
         "reference_dataset_year", "analysis_year", "requested_analysis_year", "reference_year",
@@ -79,7 +80,7 @@ def carbon_result_snapshot(result: dict[str, Any]) -> dict[str, Any]:
     )
     clean: dict[str, Any] = {
         "carbon_estimated": _layer_snapshot(estimated),
-        "area_info": _plain(result.get("area_info") if isinstance(result.get("area_info"), dict) else {}),
+        "area_info": _plain(as_mapping(result.get("area_info"))),
         "model_info": _plain({key: model_info.get(key) for key in allowed_model_keys if model_info.get(key) is not None}),
         "data_quality": _plain({key: data_quality.get(key) for key in allowed_quality_keys if data_quality.get(key) is not None}),
         "source_provenance": _plain(
@@ -153,17 +154,17 @@ def _format_value(value: Any) -> str:
 
 def _rows_for_result(analysis_id: str, result: dict[str, Any], parameters: dict[str, Any], snapshot_sha256: str | None) -> list[dict[str, str]]:
     rows: list[dict[str, str]] = []
-    pools = result.get("pools") if isinstance(result.get("pools"), dict) else None
+    pools = as_mapping_or_none(result.get("pools"))
     entries = list(pools.items()) if pools else [("", result)]
     for pool, item in entries:
         if not isinstance(item, dict):
             continue
-        carbon = item.get("carbon_estimated") if isinstance(item.get("carbon_estimated"), dict) else {}
-        stats = carbon.get("statistics") if isinstance(carbon.get("statistics"), dict) else {}
-        area = item.get("area_info") if isinstance(item.get("area_info"), dict) else {}
-        model = item.get("model_info") if isinstance(item.get("model_info"), dict) else {}
-        quality = item.get("data_quality") if isinstance(item.get("data_quality"), dict) else {}
-        reference = item.get("carbon_reference") if isinstance(item.get("carbon_reference"), dict) else {}
+        carbon = as_mapping(item.get("carbon_estimated"))
+        stats = as_mapping(carbon.get("statistics"))
+        area = as_mapping(item.get("area_info"))
+        model = as_mapping(item.get("model_info"))
+        quality = as_mapping(item.get("data_quality"))
+        reference = as_mapping(item.get("carbon_reference"))
         unit = str(carbon.get("unit") or reference.get("unit") or "")
         resolved_pool = str(pool or model.get("target_pool") or carbon.get("target_pool") or "")
 
@@ -239,10 +240,10 @@ def _rows_for_result(analysis_id: str, result: dict[str, Any], parameters: dict[
 def build_statistics_csv(snapshot: dict[str, Any]) -> bytes:
     """Create spreadsheet-friendly UTF-8 CSV from the saved snapshot document."""
     analysis_id = str(snapshot.get("analysis_id") or "")
-    result = snapshot.get("result") if isinstance(snapshot.get("result"), dict) else {}
-    parameters = snapshot.get("parameters") if isinstance(snapshot.get("parameters"), dict) else {}
+    result = as_mapping(snapshot.get("result"))
+    parameters = as_mapping(snapshot.get("parameters"))
     rows = _rows_for_result(analysis_id, result, parameters, snapshot.get("_snapshot_sha256"))
-    provenance = snapshot.get("provenance") if isinstance(snapshot.get("provenance"), dict) else {}
+    provenance = as_mapping(snapshot.get("provenance"))
     for field, value in (
         ("analysis.type", snapshot.get("analysis_type")),
         ("snapshot.created_at", snapshot.get("created_at")),

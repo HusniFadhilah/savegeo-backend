@@ -21,6 +21,7 @@ from app.db.models.carbon_calibration import (
 )
 from app.db.models.uploaded_model import UploadedModel
 from app.services.carbon_calibration_service import sha256_file
+from app.core.typing_helpers import as_list, as_mapping
 
 
 def _field_prediction_evidence(db: Session | None, run, dataset, baseline: dict) -> list[str]:
@@ -28,7 +29,7 @@ def _field_prediction_evidence(db: Session | None, run, dataset, baseline: dict)
     if db is None:
         return ["field_evidence_database_required"]
     try:
-        model_id = int(baseline.get("database_id"))
+        model_id = int(baseline.get("database_id") or "")
     except (TypeError, ValueError):
         return ["baseline_model_identity_missing"]
     base = db.get(UploadedModel, model_id)
@@ -137,14 +138,14 @@ def manifest(model, run, dataset, db: Session | None = None) -> dict:
     if int(metrics.get("sample_count", metrics.get("n_plots", 0))) < 3:
         blockers.append("minimum_plot_count_not_met")
     parameters = run.parameters or {} if run else {}
-    baseline = parameters.get("baseline_model") if isinstance(parameters.get("baseline_model"), dict) else {}
+    baseline = as_mapping(parameters.get("baseline_model"))
     is_field_assessment = bool(run and run.method == "field_plot_calibration")
     if not all(baseline.get(key) for key in ("id", "version", "artifact_sha256", "preprocessing_version")):
         # Field assessments store the selected model identity beside its source.
         if not is_field_assessment:
             blockers.append("baseline_model_identity_missing")
-    training_plot_ids = parameters.get("training_plot_ids") if isinstance(parameters.get("training_plot_ids"), list) else []
-    validation_plot_ids = parameters.get("validation_plot_ids") if isinstance(parameters.get("validation_plot_ids"), list) else []
+    training_plot_ids = as_list(parameters.get("training_plot_ids"))
+    validation_plot_ids = as_list(parameters.get("validation_plot_ids"))
     known_plot_ids = {plot.plot_id for plot in dataset.plots} if dataset else set()
     if (
         len(set(map(str, training_plot_ids))) < 3

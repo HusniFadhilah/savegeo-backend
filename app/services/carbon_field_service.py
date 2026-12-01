@@ -53,14 +53,21 @@ CSV_COLUMNS = [
 ]
 
 
+def _need(value: float | None, label: str) -> float:
+    if value is None:
+        raise ValueError(f"{label} wajib diisi untuk jenis input ini.")
+    return value
+
+
 def normalize(record: FieldObservationInput) -> dict:
+    observed: float
     if record.litter_sample:
         sample = record.litter_sample
         dry_kg = sample.wet_mass_kg * (sample.subsample_dry_kg / sample.subsample_wet_kg)
-        observed = dry_kg * 10 / (sample.quadrat_count * sample.quadrat_area_m2) * record.carbon_fraction
+        observed = dry_kg * 10 / (sample.quadrat_count * sample.quadrat_area_m2) * _need(record.carbon_fraction, "carbon_fraction")
     elif record.deadwood_sample:
         dry_kg = sum(piece.volume_m3 * piece.dry_density_kg_m3 for piece in record.deadwood_sample.pieces)
-        observed = dry_kg * 10 / record.plot_area_m2 * record.carbon_fraction
+        observed = dry_kg * 10 / record.plot_area_m2 * _need(record.carbon_fraction, "carbon_fraction")
     elif record.soil_layers:
         # C [g/kg] * fine-earth BD [g/cm3] * thickness [cm] * 0.1 -> Mg C/ha.
         observed = sum(
@@ -72,11 +79,11 @@ def normalize(record: FieldObservationInput) -> dict:
             for layer in record.soil_layers
         )
     else:
-        observed = record.value
+        observed = _need(record.value, "value")
         if record.unit == "kg/plot":
             observed = observed * 10 / record.plot_area_m2
         if record.quantity == "dry_biomass":
-            observed *= record.carbon_fraction
+            observed *= _need(record.carbon_fraction, "carbon_fraction")
     if not math.isfinite(observed):
         raise ValueError("Hasil normalisasi tidak berhingga; periksa angka/satuan input.")
     raw = record.model_dump(mode="json", exclude={"prediction"})
@@ -308,7 +315,7 @@ def assess(observations: list[dict], request: FieldAssessmentRequest) -> dict:
         raise ValueError(
             "Plot yang sama tidak boleh berada pada kalibrasi dan validasi, termasuk antar kunjungan."
         )
-    result = {
+    result: dict[str, Any] = {
         "schema_version": "carbon-field-assessment/v1",
         "configuration": request.model_dump(),
         "unit": "Mg C/ha",

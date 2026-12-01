@@ -54,3 +54,25 @@ results in `var/imagery-verification.json`. NAIP covers the United States; a loc
 AOI outside that coverage correctly returns no scenes.
 
 Upstream API: https://samgeo.gishub.org/samgeo/
+
+## Production isolation (T-7)
+
+In production (`SAMGEO_ISOLATION=container`) the API container never runs model
+code. It crops the scene, writes `input.tif` and `request.json` into the job
+folder under `var/samgeo`, and the `samgeo-runner` service picks the request up,
+runs `samgeo_worker.py`, and answers with `result.json`. The two containers share
+only `var/samgeo`.
+
+The runner has `network_mode: none`, a read-only root filesystem (`/tmp` is a
+tmpfs), all capabilities dropped, `no-new-privileges`, memory/CPU/process limits,
+no `.env`, and no database or provider secrets. Because it has no network, model
+weights must already be staged under `var/samgeo/checkpoints` (SAM ViT-B and the
+Hugging Face cache for Grounding DINO); `HF_HUB_OFFLINE=1` prevents downloads. The
+runner re-validates every request (UUID folder inside the job root, regular
+`input.tif`, mode allow-list, prompt length, confidence 0-1) because the shared
+directory is treated as untrusted input. It refreshes `runner.heartbeat` every
+poll; the API answers 503 immediately when the heartbeat is older than 30 seconds
+instead of queueing work nobody will run.
+
+Without `SAMGEO_ISOLATION` (development and tests) the worker still runs as a
+bounded subprocess with a scrubbed environment, as before.

@@ -7,6 +7,7 @@ produce the same plan schema, then pass through the validator here.
 """
 from __future__ import annotations
 
+from app.core import observability
 from app.agentic.action_catalog import APPLICATION_CONTROL_PROMPT, SHARED_CARBON_PARAMETERS, UI_ACTION_TARGETS
 
 import contextlib
@@ -18,7 +19,7 @@ import time
 from copy import deepcopy
 from datetime import UTC, datetime
 from threading import Lock
-from typing import Any, ClassVar
+from typing import Any, ClassVar, cast
 
 logger = logging.getLogger(__name__)
 
@@ -1882,9 +1883,9 @@ def _call_anthropic(api_key: str, model: str, user_input: str,
         model=model,
         max_tokens=2048,
         system=CONTROLLER_SYSTEM_PROMPT,
-        messages=messages,
+        messages=cast(Any, messages),  # SDK expects its own TypedDicts; payload is validated upstream
     )
-    return resp.content[0].text
+    return cast(Any, resp.content[0]).text
 
 
 def _call_openai_compat(api_key: str, model: str, user_input: str,
@@ -2066,13 +2067,13 @@ def _call_gemini(api_key: str, model: str, user_input: str,
     if not text:
         # Try extracting from candidates directly
         try:
-            text = resp.candidates[0].content.parts[0].text
+            text = cast(Any, resp).candidates[0].content.parts[0].text
         except Exception as exc:  # noqa: BLE001 - best-effort fallback; `if not text` below still handles it
             logger.debug("Gemini candidates fallback extraction failed: %s", exc)
     if not text:
         finish = ""
         try:
-            finish = str(resp.candidates[0].finish_reason)
+            finish = str(cast(Any, resp).candidates[0].finish_reason)
         except Exception as exc:  # noqa: BLE001 - best-effort diagnostic only, used in the error message below
             logger.debug("Gemini finish_reason extraction failed: %s", exc)
         raise ValueError(
@@ -2083,6 +2084,7 @@ def _call_gemini(api_key: str, model: str, user_input: str,
 
 
 def _controller_fallback(reason: str) -> dict:
+    observability.record_fallback("ai_controller", "static_reply")
     return {
         "intent":             "unavailable",
         "confidence":         0.0,
@@ -2407,11 +2409,12 @@ def _call_anthropic_tools(api_key: str, model: str, user_input: str,
             "system": GEOAI_SYSTEM_PROMPT, "messages": messages, "tools": tools, "max_tokens": 2048,
         })
         resp = client.messages.create(
-            model=model, max_tokens=2048, system=GEOAI_SYSTEM_PROMPT, tools=tools, messages=messages,
+            model=model, max_tokens=2048, system=GEOAI_SYSTEM_PROMPT, tools=cast(Any, tools),
+            messages=cast(Any, messages),
         )
-        tool_uses = [b for b in resp.content if getattr(b, "type", None) == "tool_use"]
+        tool_uses = [cast(Any, b) for b in resp.content if getattr(b, "type", None) == "tool_use"]
         if not tool_uses:
-            text_blocks = [b.text for b in resp.content if getattr(b, "type", None) == "text"]
+            text_blocks = [cast(Any, b).text for b in resp.content if getattr(b, "type", None) == "text"]
             return "\n".join(text_blocks)
 
         messages.append({"role": "assistant", "content": resp.content})
@@ -2488,7 +2491,7 @@ def _call_openai_compat_tools(api_key: str, model: str, user_input: str,
         from app.agentic.cost_budget import reserve_call
 
         reserve_call(provider_name, model, {"system": GEOAI_SYSTEM_PROMPT, **request_kwargs})
-        resp = client.chat.completions.create(**request_kwargs)
+        resp = client.chat.completions.create(**cast(Any, request_kwargs))
         choice = resp.choices[0]
         msg = choice.message
         tool_calls = getattr(msg, "tool_calls", None)
@@ -2567,10 +2570,10 @@ def _call_gemini_tools(api_key: str, model: str, user_input: str,
         resp = client.models.generate_content(
             model=model, contents=contents,
             config=types.GenerateContentConfig(
-                system_instruction=GEOAI_SYSTEM_PROMPT, max_output_tokens=2048, temperature=0.2, tools=gemini_tools,
+                system_instruction=GEOAI_SYSTEM_PROMPT, max_output_tokens=2048, temperature=0.2, tools=cast(Any, gemini_tools),
             ),
         )
-        candidate = resp.candidates[0]
+        candidate = cast(Any, resp).candidates[0]
         parts = candidate.content.parts or []
         fn_calls = [p.function_call for p in parts if getattr(p, "function_call", None)]
         if not fn_calls:
@@ -2580,7 +2583,7 @@ def _call_gemini_tools(api_key: str, model: str, user_input: str,
         response_parts = []
         for fc in fn_calls:
             args = dict(fc.args) if fc.args else {}
-            result = execute_geoai_tool(fc.name, args, tool_ctx)
+            result = execute_geoai_tool(str(fc.name), args, tool_ctx)
             response_parts.append(types.Part(function_response=types.FunctionResponse(name=fc.name, response={"result": result})))
         contents.append(types.Content(role="user", parts=response_parts))
 
@@ -3052,6 +3055,7 @@ def geoai_with_ai(message: str, context: dict, db, history: list[dict] | None = 
 
 
 def _geoai_fallback(reason: str) -> dict:
+    observability.record_fallback("ai_assistant", "static_reply")
     return {
         "message": "SaveGeo Assistant tidak dapat digunakan saat ini. Gunakan panel analisis secara manual.",
         "warnings": [reason],
