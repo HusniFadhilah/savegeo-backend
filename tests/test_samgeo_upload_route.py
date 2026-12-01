@@ -10,7 +10,6 @@ from fastapi.testclient import TestClient
 
 from app.api.routes import imagery
 from app.core.security import get_current_app_viewer
-from app.core.viewer_features import require_feature
 from app.db.models.admin_user import AdminUser
 
 
