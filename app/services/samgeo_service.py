@@ -27,6 +27,7 @@ from app.services.gee_common import AnalysisError
 from app.services import imagery_service as imagery
 from app.services.local_imagery_tile_service import resolve_local_raster_path
 from app.core.model_worker import model_worker_environment
+from app.services import samgeo_isolation as isolation
 
 ROOT = Path(__file__).resolve().parents[2]
 JOB_ROOT = ROOT / "var" / "samgeo"
@@ -144,6 +145,8 @@ def start_job(data: dict, owner: str = "disaster-viewer") -> dict:
     if mode not in capability["modes"]:
         raise AnalysisError("Runtime prompt belum lengkap; pasang transformers dan torchvision dalam environment SAMGEO_PYTHON", 503)
     JOB_ROOT.mkdir(parents=True, exist_ok=True)
+    if isolation.container_isolation_enabled() and not isolation.runner_alive(JOB_ROOT):
+        raise AnalysisError("Runner SamGeo terisolasi tidak aktif. Hubungi administrator.", 503)
     lock = JOB_ROOT / "running.lock"
     if lock.exists() and time.time() - lock.stat().st_mtime > 1800:
         lock.unlink(missing_ok=True)
@@ -175,7 +178,7 @@ def _run_job(folder: Path, data: dict) -> None:
         logger.error("SamGeo job failed exception_type=%s", type(exc).__name__)
         _write_json(folder / "status.json", {"job_id": folder.name, "status": "failed", "message": "Segmentasi gagal. Coba lagi atau hubungi administrator."})
     finally:
-        for filename in ("input.tif", "mask.tif"):
+        for filename in ("input.tif", "mask.tif", "request.json", "result.json"):
             (folder / filename).unlink(missing_ok=True)
         (JOB_ROOT / "running.lock").unlink(missing_ok=True)
         if data.get("cleanup_local_file") and data.get("local_file_path"):
@@ -228,16 +231,27 @@ def segment(data: dict, folder: Path) -> dict:
                        count=3, dtype="uint8", crs=image.crs, transform=image.transform) as dataset:
         dataset.write(rgb)
     try:
-        command = [_python(), str(Path(__file__).with_name("samgeo_worker.py")), str(input_path), str(output_path),
-                   str(JOB_ROOT / "checkpoints"), str(data.get("mode") or "automatic"),
-                    str(data.get("prompt") or ""), str(confidence_threshold)]
         checkpoint_dir = JOB_ROOT / "checkpoints"
-        completed = _execute_worker(command, folder=folder, checkpoint_dir=checkpoint_dir)
+        if isolation.container_isolation_enabled():
+            if not isolation.runner_alive(JOB_ROOT):
+                raise AnalysisError("Runner SamGeo terisolasi tidak aktif. Hubungi administrator.", 503)
+            outcome = isolation.submit_and_wait(JOB_ROOT, folder, mode=str(data.get("mode") or "automatic"),
+                                                prompt=str(data.get("prompt") or ""), confidence=confidence_threshold)
+            returncode = int(outcome.get("returncode", 1))
+            stderr_digest = str(outcome.get("stderr_sha256") or outcome.get("reason") or "-")
+        else:
+            command = [_python(), str(Path(__file__).with_name("samgeo_worker.py")), str(input_path), str(output_path),
+                       str(checkpoint_dir), str(data.get("mode") or "automatic"),
+                       str(data.get("prompt") or ""), str(confidence_threshold)]
+            completed = _execute_worker(command, folder=folder, checkpoint_dir=checkpoint_dir)
+            returncode = completed.returncode
+            stderr_digest = hashlib.sha256((completed.stderr or "").encode("utf-8", errors="replace")).hexdigest()[:16]
     except subprocess.TimeoutExpired as exc:
         raise AnalysisError("SamGeo melewati batas 15 menit. Coba AOI yang lebih kecil.", 504) from exc
-    if completed.returncode:
-        stderr_digest = hashlib.sha256((completed.stderr or "").encode("utf-8", errors="replace")).hexdigest()[:16]
-        logger.error("SamGeo worker failed exit_code=%s stderr_sha256=%s", completed.returncode, stderr_digest)
+    if returncode == 124:
+        raise AnalysisError("SamGeo melewati batas 15 menit. Coba AOI yang lebih kecil.", 504)
+    if returncode:
+        logger.error("SamGeo worker failed exit_code=%s stderr_sha256=%s", returncode, stderr_digest)
         raise AnalysisError("SamGeo gagal menjalankan model. Periksa instalasi, unduhan checkpoint, dan log backend.", 502)
     with rasterio.open(output_path) as dataset:
         labels = dataset.read(1).astype("int32")

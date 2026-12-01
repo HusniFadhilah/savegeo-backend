@@ -34,6 +34,8 @@ services:
     environment:
       APP_ENV: production
       DEBUG: "false"
+      LOG_FORMAT: json
+      METRICS_DIR: /app/var/metrics
       DATABASE_URL: ${RUNTIME_DATABASE_URL:?Run scripts/prepare_runtime_database.py before deploying}
       POSTGRES_PASSWORD: ""
       MIGRATION_DATABASE_URL: ""
@@ -42,6 +44,7 @@ services:
       MODEL_DIR: /app/var/saved_models
       CARBON_TILE_CACHE_DIR: /app/var/carbon_tile_cache
       CAMS_ARCHIVE_DIR: /app/var/cams/archive
+      SAMGEO_ISOLATION: container
       IBM_GRANITE_BIOMASS_ENABLED: ${IBM_GRANITE_BIOMASS_ENABLED:-true}
       # Ollama normally runs on the LEN host (the H100 server). The host-gateway
       # alias lets the API container reach it without exposing Ollama publicly.
@@ -92,6 +95,8 @@ services:
     environment:
       APP_ENV: production
       DEBUG: "false"
+      LOG_FORMAT: json
+      METRICS_DIR: /app/var/metrics
       DATABASE_URL: ${RUNTIME_DATABASE_URL:?Run scripts/prepare_runtime_database.py before deploying}
       POSTGRES_PASSWORD: ""
       MIGRATION_DATABASE_URL: ""
@@ -138,6 +143,8 @@ services:
     environment:
       APP_ENV: production
       DEBUG: "false"
+      LOG_FORMAT: json
+      METRICS_DIR: /app/var/metrics
       DATABASE_URL: ${RUNTIME_DATABASE_URL:?Run scripts/prepare_runtime_database.py before deploying}
       POSTGRES_PASSWORD: ""
       MIGRATION_DATABASE_URL: ""
@@ -183,6 +190,8 @@ services:
     environment:
       APP_ENV: production
       DEBUG: "false"
+      LOG_FORMAT: json
+      METRICS_DIR: /app/var/metrics
       DATABASE_URL: ${RUNTIME_DATABASE_URL:?Run scripts/prepare_runtime_database.py before deploying}
       POSTGRES_PASSWORD: ""
       MIGRATION_DATABASE_URL: ""
@@ -224,6 +233,8 @@ services:
     environment:
       APP_ENV: production
       DEBUG: "false"
+      LOG_FORMAT: json
+      METRICS_DIR: /app/var/metrics
       DATABASE_URL: ${RUNTIME_DATABASE_URL:?Run scripts/prepare_runtime_database.py before deploying}
       POSTGRES_PASSWORD: ""
       MIGRATION_DATABASE_URL: ""
@@ -250,6 +261,43 @@ services:
       - python
       - -m
       - app.workers.green_rankings_supervisor
+
+  # SamGeo inference runs here, not in the API: no network, no application
+  # secrets, read-only root filesystem, and only var/samgeo is shared. Model
+  # weights must already be staged under var/samgeo/checkpoints (offline mode).
+  samgeo-runner:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        SAVEGEO_PRODUCT_VERSION: ${SAVEGEO_PRODUCT_VERSION:-}
+        SAVEGEO_COMMIT_SHA: ${SAVEGEO_COMMIT_SHA:-}
+        SAVEGEO_BUILD_NUMBER: ${SAVEGEO_BUILD_NUMBER:-}
+    restart: unless-stopped
+    network_mode: none
+    read_only: true
+    tmpfs:
+      - /tmp:size=2g,mode=1777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    mem_limit: 12g
+    pids_limit: 256
+    cpus: 4
+    environment:
+      HOME: /tmp
+      XDG_CACHE_HOME: /tmp
+      SAMGEO_PYTHON: /opt/samgeo/bin/python
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+    volumes:
+      - ./var/samgeo:/app/var/samgeo
+    healthcheck:
+      disable: true
+    command:
+      - python
+      - -m
+      - app.workers.samgeo_runner
 
   migrate:
     build:
