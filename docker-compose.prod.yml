@@ -31,7 +31,10 @@ services:
     restart: unless-stopped
     env_file:
       - .env
-      - .env.smtp
+      # Optional SMTP overrides. The file lives only on the server (it is gitignored);
+      # a missing file must not stop a release, the mail settings in .env still apply.
+      - path: .env.smtp
+        required: false
     environment:
       APP_ENV: production
       DEBUG: "false"
