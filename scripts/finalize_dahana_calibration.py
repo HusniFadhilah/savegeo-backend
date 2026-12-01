@@ -199,7 +199,9 @@ def main() -> None:
             ],
         }
         args.output.parent.mkdir(parents=True, exist_ok=True)
-        serializer = lambda value: value.isoformat() if hasattr(value, "isoformat") else str(value)
+        def serializer(value):
+            return value.isoformat() if hasattr(value, "isoformat") else str(value)
+
         encoded = json.dumps(result, indent=2, default=serializer)
         args.output.write_text(encoded, encoding="utf-8")
         print(encoded)
