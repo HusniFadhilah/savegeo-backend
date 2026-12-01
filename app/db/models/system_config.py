@@ -32,17 +32,17 @@ class SystemConfig(Base):
     updated_by: Mapped[int | None] = mapped_column(ForeignKey("admin_users.id"))
 
     @hybrid_property
-    def value(self) -> str | None:  # type: ignore[no-redef]
+    def value(self) -> str | None:  # type: ignore[no-redef, unused-ignore]
         """Usable value: secret rows are opened transparently, legacy plaintext is returned as is."""
         if is_sensitive_config_key(self.key or ""):
             return config_secrets.unseal(self.key, self.value_stored)
         return self.value_stored
 
-    @value.inplace.setter
+    @value.inplace.setter  # type: ignore[arg-type, unused-ignore]
     def _value_setter(self, new_value: str | None) -> None:
         self.value_stored = new_value
 
-    @value.inplace.expression
+    @value.inplace.expression  # type: ignore[arg-type, unused-ignore]
     @classmethod
     def _value_expression(cls):
         return cls.value_stored

@@ -1008,7 +1008,7 @@ def portfolio(
         .where(BoundaryVersion.project_id.in_(ids))
         .order_by(BoundaryVersion.version.desc())
     ).all()
-    areas: dict[int, float] = {}
+    areas: dict[str, float] = {}
     for bound_row in bounds:
         areas.setdefault(bound_row.project_id, bound_row.area_ha)
     today = dt.datetime.now(dt.UTC).date()

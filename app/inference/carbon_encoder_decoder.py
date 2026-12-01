@@ -27,9 +27,9 @@ try:  # torch is an optional backend extra, not needed for API startup.
     from torch import nn
     from torch.nn import functional as F
 except ImportError:  # pragma: no cover - exercised in minimal backend installs
-    torch = None  # type: ignore[assignment]
-    nn = None  # type: ignore[assignment]
-    F = None  # type: ignore[assignment]
+    torch = None  # type: ignore[assignment, unused-ignore]
+    nn = None  # type: ignore[assignment, unused-ignore]
+    F = None  # type: ignore[assignment, unused-ignore]
 
 try:
     from app.registries.landcover_dataset_registry import LAND_COVER_LEGENDS

@@ -21,7 +21,7 @@ import secrets
 import socket
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -64,7 +64,7 @@ class Metrics:
         self._counters: dict[tuple[str, Labels], float] = {}
         self._last_flush = 0.0
 
-    def inc(self, name: str, labels: dict[str, object], amount: float = 1.0) -> None:
+    def inc(self, name: str, labels: Mapping[str, object], amount: float = 1.0) -> None:
         key = (name, tuple(sorted((k, clean_label(v)) for k, v in labels.items())))
         with self._lock:
             self._counters[key] = self._counters.get(key, 0.0) + amount
