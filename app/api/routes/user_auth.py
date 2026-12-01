@@ -7,6 +7,7 @@ mirrors `app/api/routes/admin.py`'s `login()` handler exactly, just against
 """
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -35,6 +36,7 @@ from app.schemas.profile import FullNameFields
 from app.services.email_service import EmailDeliveryError, send_password_reset_email
 
 router = APIRouter(prefix="/auth", tags=["user-auth"])
+logger = logging.getLogger(__name__)
 
 RESET_REQUEST_MESSAGE = (
     "Jika akun ditemukan, link reset password sudah dikirim ke email terdaftar."
@@ -133,9 +135,24 @@ def forgot_password(payload: PasswordForgotRequest, request: Request, db: Sessio
     token = create_password_reset_token(user)
     reset_url = f"{settings.frontend_base_url.rstrip('/')}/reset-password#kind=user&token={token}"
     try:
-        send_password_reset_email(user.email, user.username, reset_url)
+        send_password_reset_email(
+            user.email, user.username, reset_url,
+            request_id=getattr(request.state, "request_id", None),
+        )
     except EmailDeliveryError as exc:
-        raise HTTPException(status_code=503, detail=f"Gagal mengirim email reset password: {exc}") from exc
+        request_id = getattr(request.state, "request_id", "unknown")
+        logger.warning(
+            "User password reset email unavailable request_id=%s error_type=%s",
+            request_id,
+            type(exc).__name__,
+        )
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "password_reset_email_unavailable",
+                "message": "Email pengaturan ulang belum dapat dikirim. Coba lagi nanti atau hubungi administrator.",
+            },
+        ) from exc
 
     return {"message": RESET_REQUEST_MESSAGE}
 

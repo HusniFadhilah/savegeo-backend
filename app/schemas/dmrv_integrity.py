@@ -132,7 +132,8 @@ class MethodologyCheckItem(Strict):
 
 
 class MethodologyCheckInput(Strict):
-    approach: Literal["area_based", "census_based"]
+    approach: Literal["area_based", "census_based"] | None = None
+    pack_id: str | None = Field(default=None, min_length=1, max_length=100)
     items: list[MethodologyCheckItem] = Field(min_length=1, max_length=30)
 
     @model_validator(mode="after")

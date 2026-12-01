@@ -31,6 +31,7 @@ services:
     restart: unless-stopped
     env_file:
       - .env
+      - .env.smtp
     environment:
       APP_ENV: production
       DEBUG: "false"

@@ -1,5 +1,7 @@
 .env
 .env.backup
+.env.smtp
+.env.smtp.backup*
 *.env.local
 
 __pycache__/

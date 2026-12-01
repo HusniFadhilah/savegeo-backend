@@ -416,12 +416,20 @@ def _calculated(db: Session, project_id: str, category: str, data) -> dict:
     if category == "methodology_check":
         from app.services.dmrv.methodology import validate_checklist
 
-        validate_checklist(db, project_id, data.approach, [item.model_dump(mode="json") for item in data.items])
+        profile = validate_checklist(
+            db, project_id, data.approach,
+            [item.model_dump(mode="json") for item in data.items],
+            pack_id=data.pack_id,
+        )
         return {
             "complete": sum(item.status == "complete" for item in data.items),
             "partial": sum(item.status == "partial" for item in data.items),
             "not_assessed": sum(item.status == "not_assessed" for item in data.items),
             "approach": data.approach,
+            "methodology_id": profile["methodology_id"],
+            "methodology_version": profile["version"],
+            "pack_id": profile["pack_id"],
+            "calculation_status": "not_implemented",
             "qualification": "Internal evidence checklist only; not methodology eligibility or certification.",
         }
     if category == "satellite_provenance":

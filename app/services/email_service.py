@@ -4,6 +4,7 @@ from __future__ import annotations
 import html
 import logging
 import smtplib
+import ssl
 from email.message import EmailMessage
 
 from app.core.config import get_settings
@@ -31,7 +32,7 @@ def _sender() -> str:
     return f"{_from_name()} <{address}>"
 
 
-def _smtp_send(message: EmailMessage) -> None:
+def _smtp_send(message: EmailMessage, request_id: str | None = None) -> None:
     settings = get_settings()
     if settings.mail_mailer.lower() != "smtp":
         raise EmailDeliveryError("Hanya MAIL_MAILER=smtp yang didukung saat ini.")
@@ -39,18 +40,43 @@ def _smtp_send(message: EmailMessage) -> None:
         raise EmailDeliveryError("MAIL_HOST belum dikonfigurasi.")
 
     try:
-        with smtplib.SMTP(settings.mail_host, settings.mail_port, timeout=30) as smtp:
-            if settings.mail_encryption.lower() == "tls":
-                smtp.starttls()
+        encryption = settings.mail_encryption.strip().lower()
+        if encryption in {"ssl", "smtps"}:
+            smtp_client = smtplib.SMTP_SSL(
+                settings.mail_host,
+                settings.mail_port,
+                timeout=30,
+                context=ssl.create_default_context(),
+            )
+        elif encryption in {"", "none", "off"}:
+            smtp_client = smtplib.SMTP(settings.mail_host, settings.mail_port, timeout=30)
+        elif encryption in {"tls", "starttls"}:
+            smtp_client = smtplib.SMTP(settings.mail_host, settings.mail_port, timeout=30)
+        else:
+            raise EmailDeliveryError("MAIL_ENCRYPTION harus berupa tls, ssl, atau none.")
+
+        with smtp_client as smtp:
+            if encryption in {"tls", "starttls"}:
+                smtp.starttls(context=ssl.create_default_context())
             if settings.mail_username:
                 smtp.login(settings.mail_username, settings.mail_password)
             smtp.send_message(message)
+    except EmailDeliveryError:
+        raise
     except Exception as exc:  # noqa: BLE001 - normalize SMTP/library errors for route handlers
-        logger.warning("Email delivery failed: %s", exc)
+        logger.warning(
+            "SMTP delivery failed request_id=%s error_type=%s smtp_code=%s: %s",
+            request_id or "unknown",
+            type(exc).__name__,
+            getattr(exc, "smtp_code", None),
+            exc,
+        )
         raise EmailDeliveryError(str(exc)) from exc
 
 
-def send_password_reset_email(to_address: str, username: str, reset_url: str) -> None:
+def send_password_reset_email(
+    to_address: str, username: str, reset_url: str, *, request_id: str | None = None
+) -> None:
     settings = get_settings()
     app_name = html.escape(settings.app_name)
     safe_username = html.escape(username)
@@ -111,4 +137,4 @@ def send_password_reset_email(to_address: str, username: str, reset_url: str) ->
     message["To"] = to_address
     message.set_content(text)
     message.add_alternative(html_body, subtype="html")
-    _smtp_send(message)
+    _smtp_send(message, request_id=request_id)

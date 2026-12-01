@@ -20,7 +20,9 @@ _DMS_RE = re.compile(
     r"(?P<deg>\d{1,3})\s*(?:[\u00b0\u00ba\uFFFD]|deg)?\s*(?P<min>\d{1,2})\s*['\u2032\u2019]?\s*(?P<sec>\d{1,2}(?:[.,]\d+)?)\s*[\"\u2033\u201d]?\s*(?P<hem>[NSEW])",
     re.IGNORECASE,
 )
-_CELL_RE = re.compile(r"\$?([A-Z]{1,3})\$?(\d+)")
+# Do not treat the trailing digits in function names such as LOG10 as an Excel
+# cell reference. The opening parenthesis distinguishes supported functions.
+_CELL_RE = re.compile(r"(?<![A-Z0-9_])\$?([A-Z]{1,3})\$?(\d+)(?![A-Z0-9_]|\s*\()", re.IGNORECASE)
 _NUMBER_RE = re.compile(r"[-+]?\d+(?:[.,]\d+)?")
 _TRANSECT_RE = re.compile(
     r"no\.?\s*transek.*?(?P<id>T\s*\d+(?:\s*\([^)]*\))?(?:\s+tambahan)?)",
@@ -419,13 +421,29 @@ def parse_workbook(path: str | Path, dataset_id: str, campaign_year: int) -> dic
                     if "biomass" in headers and headers["biomass"] < len(cached_values)
                     else None
                 )
-                biomass_recalculated = safe_evaluate_formula(
-                    biomass_formula,
-                    {
-                        **formula_cells,
-                        **{key: value for key, value in cached_cells.items() if value is not None},
-                    },
+                source_numeric_biomass = (
+                    float(biomass_formula)
+                    if isinstance(biomass_formula, (int, float))
+                    and not isinstance(biomass_formula, bool)
+                    and math.isfinite(float(biomass_formula))
+                    and float(biomass_formula) >= 0
+                    else None
                 )
+                biomass_recalculated = source_numeric_biomass
+                biomass_resolution_method = "source_numeric_cell" if source_numeric_biomass is not None else None
+                if biomass_recalculated is None:
+                    biomass_recalculated = safe_evaluate_formula(
+                        biomass_formula,
+                        {
+                            **formula_cells,
+                            **{key: value for key, value in cached_cells.items() if value is not None},
+                        },
+                    )
+                    biomass_resolution_method = (
+                        "whitelisted_formula"
+                        if biomass_recalculated is not None
+                        else "unresolved"
+                    )
                 species_meta = normalize_species(species)
                 status_value = (
                     values[headers["tree_status"]]
@@ -496,6 +514,7 @@ def parse_workbook(path: str | Path, dataset_id: str, campaign_year: int) -> dic
                         else None,
                         "agb_biomass_kg": biomass_recalculated,
                         "agb_biomass_excel_cached_kg": biomass_cached,
+                        "biomass_resolution_method": biomass_resolution_method,
                         "agb_biomass_difference_kg": biomass_difference,
                         "agb_biomass_relative_difference": biomass_relative_difference,
                         "cached_reconciliation": cached_reconciliation,
@@ -504,9 +523,13 @@ def parse_workbook(path: str | Path, dataset_id: str, campaign_year: int) -> dic
                         "unit_mismatch": "not_computed",
                         "area_mismatch": "not_computed",
                         "allometric_equation_raw": biomass_formula,
-                        "allometric_equation_id": "whitelisted_excel_algebraic"
-                        if biomass_recalculated is not None
-                        else None,
+                        "allometric_equation_id": (
+                            "source_numeric_cell"
+                            if biomass_resolution_method == "source_numeric_cell"
+                            else "whitelisted_excel_algebraic"
+                            if biomass_recalculated is not None
+                            else None
+                        ),
                         "allometric_source": _clean_text(values[headers["equation_source"]])
                         if "equation_source" in headers and headers["equation_source"] < len(values)
                         else None,

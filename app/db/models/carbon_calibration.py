@@ -60,6 +60,11 @@ class CarbonCalibrationDataset(Base):
     plots: Mapped[list[FieldPlot]] = relationship(
         back_populates="dataset", cascade="all, delete-orphan", order_by="FieldPlot.plot_id"
     )
+    soc_samples: Mapped[list[CarbonSoilSample]] = relationship(
+        back_populates="dataset",
+        cascade="all, delete-orphan",
+        order_by="(CarbonSoilSample.site_id, CarbonSoilSample.sample_code, CarbonSoilSample.depth_start_cm)",
+    )
 
     def to_dict(self, include_children: bool = False) -> dict:
         result = {
@@ -78,6 +83,7 @@ class CarbonCalibrationDataset(Base):
         if include_children:
             result["files"] = [item.to_dict() for item in self.files]
             result["plots"] = [item.to_dict() for item in self.plots]
+            result["soc_samples"] = [item.to_dict() for item in self.soc_samples]
         return result
 
 
@@ -188,6 +194,72 @@ class FieldTree(Base):
                 "formula_version",
                 "validation_status",
             )
+        }
+
+
+class CarbonSoilSample(Base):
+    """One depth interval from a field soil organic carbon sample profile."""
+
+    __tablename__ = "carbon_soil_samples"
+    __table_args__ = (
+        UniqueConstraint("dataset_pk", "identity_key", name="uq_carbon_soil_sample_identity"),
+        Index("ix_carbon_soil_sample_lookup", "dataset_pk", "site_id", "sample_code"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    dataset_pk: Mapped[int] = mapped_column(
+        ForeignKey("carbon_calibration_datasets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    identity_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    site_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    sample_code: Mapped[str] = mapped_column(String(128), nullable=False)
+    depth_start_cm: Mapped[float] = mapped_column(Float, nullable=False)
+    depth_end_cm: Mapped[float] = mapped_column(Float, nullable=False)
+    thickness_cm: Mapped[float] = mapped_column(Float, nullable=False)
+    bulk_density_g_cm3: Mapped[float] = mapped_column(Float, nullable=False)
+    organic_carbon_pct: Mapped[float] = mapped_column(Float, nullable=False)
+    ct_g_cm2_reported: Mapped[float | None] = mapped_column(Float)
+    ct_g_cm2_calculated: Mapped[float] = mapped_column(Float, nullable=False)
+    soc_stock_tC_ha_reported: Mapped[float | None] = mapped_column(Float)
+    soc_stock_tC_ha_calculated: Mapped[float] = mapped_column(Float, nullable=False)
+    transect_area_m2: Mapped[float | None] = mapped_column(Float)
+    transect_area_ha: Mapped[float | None] = mapped_column(Float)
+    source_file_id: Mapped[int | None] = mapped_column(
+        ForeignKey("carbon_calibration_files.id", ondelete="SET NULL"), index=True
+    )
+    source_file_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    source_file_sha256: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    source_row_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    raw: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    qa_status: Mapped[str] = mapped_column(String(32), nullable=False, default="review")
+    created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: dt.datetime.now(dt.UTC), nullable=False
+    )
+
+    dataset: Mapped[CarbonCalibrationDataset] = relationship(back_populates="soc_samples")
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "site_id": self.site_id,
+            "sample_code": self.sample_code,
+            "depth_start_cm": self.depth_start_cm,
+            "depth_end_cm": self.depth_end_cm,
+            "thickness_cm": self.thickness_cm,
+            "bulk_density_g_cm3": self.bulk_density_g_cm3,
+            "organic_carbon_pct": self.organic_carbon_pct,
+            "ct_g_cm2_reported": self.ct_g_cm2_reported,
+            "ct_g_cm2_calculated": self.ct_g_cm2_calculated,
+            "soc_stock_tC_ha_reported": self.soc_stock_tC_ha_reported,
+            "soc_stock_tC_ha_calculated": self.soc_stock_tC_ha_calculated,
+            "transect_area_m2": self.transect_area_m2,
+            "transect_area_ha": self.transect_area_ha,
+            "source_file_name": self.source_file_name,
+            "source_file_sha256": self.source_file_sha256,
+            "source_row_number": self.source_row_number,
+            "raw": self.raw,
+            "qa_status": self.qa_status,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
         }
 
 

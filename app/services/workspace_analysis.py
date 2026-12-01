@@ -43,15 +43,13 @@ def digest(value: dict) -> str:
 def _methodology_snapshot(project: DmrvProject) -> dict[str, Any]:
     method_id = (project.methodology_id or "").strip()
     version = (project.methodology_version or "").strip()
-    canonical = method_id.upper().replace(" ", "")
-    supported = canonical in {"VM0047", "VERRAVM0047"} and version.lower().removeprefix("v") == "1.1"
-    sources: list[dict] = []
-    source_checked_on = None
-    if supported:
-        from app.services.dmrv.methodology import OFFICIAL_SOURCE_CHECKED_ON, OFFICIAL_SOURCE_DOCUMENTS
+    from app.services.dmrv.methodology import OFFICIAL_SOURCE_CHECKED_ON, methodology_profile
 
-        sources = [dict(item) for item in OFFICIAL_SOURCE_DOCUMENTS]
-        source_checked_on = OFFICIAL_SOURCE_CHECKED_ON
+    profile = methodology_profile(method_id, version)
+    supported = profile is not None
+    sources = [dict(item) for item in profile["sources"]] if profile else []
+    notices = [dict(item) for item in profile["notices"]] if profile else []
+    source_checked_on = OFFICIAL_SOURCE_CHECKED_ON if supported else None
     blockers = [
         "methodology_specific_net_outcome_calculator_not_implemented",
         "baseline_and_additionality_inputs_required",
@@ -68,7 +66,13 @@ def _methodology_snapshot(project: DmrvProject) -> dict[str, Any]:
         "methodology_version": version or None,
         "source_status": "official_sources_pinned" if supported else "unsupported_or_unreviewed",
         "source_checked_on": source_checked_on,
+        "review_aid_pack_id": profile["pack_id"] if profile else None,
         "official_sources": sources,
+        "revision_notices": notices,
+        "review_aid_qualification": (
+            "Source-linked internal review aid only; it does not implement or approve the methodology calculation."
+            if supported else None
+        ),
         "calculation_status": "not_implemented",
         "net_project_outcome": None,
         "blockers": blockers,

@@ -145,7 +145,7 @@ def test_reset_email_uses_fragment_not_server_query(auth_app, kind, monkeypatch)
     client, _ = auth_app
     sent = []
     module = user_auth if kind == "user" else admin
-    monkeypatch.setattr(module, "send_password_reset_email", lambda _email, _name, link: sent.append(link))
+    monkeypatch.setattr(module, "send_password_reset_email", lambda _email, _name, link, **_kwargs: sent.append(link))
     prefix = "/api/auth" if kind == "user" else "/api/admin/auth"
     response = client.post(prefix + "/forgot-password", json={"identifier": "alice" if kind == "user" else "admin"})
     assert response.status_code == 200

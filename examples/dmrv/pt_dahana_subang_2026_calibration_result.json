@@ -1,0 +1,403 @@
+{
+  "dataset_id": "dahana_subang_2026",
+  "dataset_status": "validated",
+  "file_count": 4,
+  "plot_count": 10,
+  "unique_plot_count": 10,
+  "tree_count": 90,
+  "duplicate_plot_ids": [],
+  "duplicate_tree_ids": 0,
+  "tree_rows_requiring_review": 0,
+  "area_m2_range": [
+    394.21044921875,
+    400.6875
+  ],
+  "measured_sample_area_ha": 0.397783935546875,
+  "validation": {
+    "errors": [],
+    "status": "valid",
+    "warnings": [
+      "Sampling is purposive; interval is indicative, not full-area probability inference",
+      "Do not treat individual trees as independent raster samples",
+      "Reference raster GEDI_L4D (2023) has 30 m support; compare cautiously with 20 x 20 m transects.",
+      "Field reference year and raster year differ; temporal change may contribute to residuals.",
+      "Calibration target is plot-level AGB carbon only; BGB is formula-derived and SOC/litter/deadwood are unsupported.",
+      "GEDI L4D 2023 reference raster is 30 m; Dahana plots are approximately 20 x 20 m.",
+      "Reference data precedes 2026 field measurements by three years.",
+      "LOPO improves RMSE but still has negative R-squared; do not deploy this calibration.",
+      "Ten purposively selected plots are not an independent external holdout."
+    ],
+    "file_count": 4,
+    "plot_count": 10,
+    "independent_sample_count": 10,
+    "calibration": {
+      "target_pool": "aboveground_biomass_carbon",
+      "independent_sample_unit": "plot",
+      "plot_count": 10,
+      "tree_count": 90,
+      "baseline_run_id": "73911d0f-309b-4c1b-8412-d69e3a0b2a00",
+      "lopo_run_id": "afb886d0-0753-416e-ad79-4c497154fb39",
+      "baseline_metrics": {
+        "r2": -2.3377886884734567,
+        "rmse": 20.44279897160057,
+        "mae": 17.232211225540546,
+        "bias": 13.89578991437142
+      },
+      "lopo_metrics": {
+        "r2": -0.3482635482356724,
+        "rmse": 12.992667822824208,
+        "mae": 11.17586066169995,
+        "bias": -0.6733660899585512,
+        "calibration_intercept": 11.949716639304368,
+        "calibration_slope": 0.27625923234645405
+      },
+      "deployment_decision": "not_approved_low_out_of_fold_r2_and_limited_spatial_temporal_support"
+    }
+  },
+  "runs": {
+    "baseline": {
+      "id": "73911d0f-309b-4c1b-8412-d69e3a0b2a00",
+      "status": "complete",
+      "method": "baseline",
+      "target_pool": "aboveground_biomass_carbon",
+      "parameters": {
+        "feature_schema": [
+          "GEDI_L4D 2023 plot mean; AGBD x 0.47; unit Mg C/ha"
+        ],
+        "sampling_design": "purposive",
+        "independent_sample_unit": "plot"
+      },
+      "metrics": {
+        "r2": -2.3377886884734567,
+        "mae": 17.232211225540546,
+        "bias": 13.89578991437142,
+        "rmse": 20.44279897160057,
+        "rows": [
+          {
+            "plot_id": "T1",
+            "observed": 10.850661511968914,
+            "residual": -0.3906615119689132,
+            "predicted": 10.46,
+            "absolute_error": 0.3906615119689132
+          },
+          {
+            "plot_id": "T10",
+            "observed": 31.50845968743066,
+            "residual": 19.18154031256934,
+            "predicted": 50.69,
+            "absolute_error": 19.18154031256934
+          },
+          {
+            "plot_id": "T2",
+            "observed": 24.231445043876708,
+            "residual": -16.291445043876706,
+            "predicted": 7.94,
+            "absolute_error": 16.291445043876706
+          },
+          {
+            "plot_id": "T3",
+            "observed": 21.599980910652686,
+            "residual": 22.000019089347315,
+            "predicted": 43.6,
+            "absolute_error": 22.000019089347315
+          },
+          {
+            "plot_id": "T4",
+            "observed": 15.523025655548343,
+            "residual": 24.476974344451655,
+            "predicted": 40.0,
+            "absolute_error": 24.476974344451655
+          },
+          {
+            "plot_id": "T5",
+            "observed": 12.09308467031169,
+            "residual": 33.95691532968831,
+            "predicted": 46.05,
+            "absolute_error": 33.95691532968831
+          },
+          {
+            "plot_id": "T6",
+            "observed": 17.11362541933501,
+            "residual": 7.206374580664992,
+            "predicted": 24.32,
+            "absolute_error": 7.206374580664992
+          },
+          {
+            "plot_id": "T7",
+            "observed": 34.931730081413974,
+            "residual": 11.668269918586027,
+            "predicted": 46.6,
+            "absolute_error": 11.668269918586027
+          },
+          {
+            "plot_id": "T8",
+            "observed": 43.609243891013115,
+            "residual": 3.890756108986885,
+            "predicted": 47.5,
+            "absolute_error": 3.890756108986885
+          },
+          {
+            "plot_id": "T9",
+            "observed": 6.690843984734715,
+            "residual": 33.25915601526529,
+            "predicted": 39.95,
+            "absolute_error": 33.25915601526529
+          }
+        ],
+        "status": "computed",
+        "n_plots": 10,
+        "target_pool": "aboveground_biomass_carbon",
+        "sample_count": 10,
+        "scientific_warning": "Purposive sampling is not full probability inference; BGB is model-derived from DBH.",
+        "independent_sample_unit": "plot"
+      },
+      "artifact_path": null,
+      "artifact_sha256": null,
+      "error": null,
+      "progress": 100,
+      "attempts": 0,
+      "max_attempts": 3,
+      "run_after": "2026-12-01T06:28:49.705206+00:00",
+      "created_at": "2026-12-01T06:28:49.705206+00:00",
+      "completed_at": "2026-12-01T06:28:49.847177+00:00",
+      "model": null
+    },
+    "linear_calibration": {
+      "id": "afb886d0-0753-416e-ad79-4c497154fb39",
+      "status": "complete",
+      "method": "linear_calibration",
+      "target_pool": "aboveground_biomass_carbon",
+      "parameters": {
+        "feature_schema": [
+          "GEDI_L4D 2023 plot mean; AGBD x 0.47; unit Mg C/ha"
+        ],
+        "sampling_design": "purposive",
+        "independent_sample_unit": "plot"
+      },
+      "metrics": {
+        "r2": -0.3482635482356724,
+        "mae": 11.17586066169995,
+        "bias": -0.6733660899585512,
+        "rmse": 12.992667822824208,
+        "rows": [
+          {
+            "slope": 0.20251534505487023,
+            "plot_id": "T1",
+            "observed": 10.850661511968914,
+            "intercept": 15.233277220116227,
+            "predicted": 17.351587729390168
+          },
+          {
+            "slope": 0.22948642202194192,
+            "plot_id": "T10",
+            "observed": 31.50845968743066,
+            "intercept": 12.924934636987956,
+            "predicted": 24.557601369280192
+          },
+          {
+            "slope": 0.5036281206866593,
+            "plot_id": "T2",
+            "observed": 24.231445043876708,
+            "intercept": 2.0076472124720395,
+            "predicted": 6.006454490724114
+          },
+          {
+            "slope": 0.2859911180573077,
+            "plot_id": "T3",
+            "observed": 21.599980910652686,
+            "intercept": 11.87678272483185,
+            "predicted": 24.34599547213047
+          },
+          {
+            "slope": 0.2924148207720499,
+            "plot_id": "T4",
+            "observed": 15.523025655548343,
+            "intercept": 12.211267931745871,
+            "predicted": 23.907860762627866
+          },
+          {
+            "slope": 0.3448311188100825,
+            "plot_id": "T5",
+            "observed": 12.09308467031169,
+            "intercept": 10.977316485434429,
+            "predicted": 26.856789506638727
+          },
+          {
+            "slope": 0.2668072543921272,
+            "plot_id": "T6",
+            "observed": 17.11362541933501,
+            "intercept": 12.471965471977201,
+            "predicted": 18.960717898793735
+          },
+          {
+            "slope": 0.2178619497694077,
+            "plot_id": "T7",
+            "observed": 34.931730081413974,
+            "intercept": 12.841339639108101,
+            "predicted": 22.9937064983625
+          },
+          {
+            "slope": 0.1590464527814369,
+            "plot_id": "T8",
+            "observed": 43.609243891013115,
+            "intercept": 13.922276079956895,
+            "predicted": 21.47698258707515
+          },
+          {
+            "slope": 0.31105062287202556,
+            "plot_id": "T9",
+            "observed": 6.690843984734715,
+            "intercept": 12.534271257939958,
+            "predicted": 24.960743641677382
+          }
+        ],
+        "status": "computed",
+        "n_plots": 10,
+        "target_pool": "aboveground_biomass_carbon",
+        "sample_count": 10,
+        "calibration_slope": 0.27625923234645405,
+        "validation_method": "leave_one_plot_out",
+        "scientific_warning": "Purposive sampling is not full probability inference; BGB is model-derived from DBH.",
+        "calibration_intercept": 11.949716639304368,
+        "independent_sample_unit": "plot"
+      },
+      "artifact_path": null,
+      "artifact_sha256": null,
+      "error": null,
+      "progress": 100,
+      "attempts": 0,
+      "max_attempts": 3,
+      "run_after": "2026-12-01T06:28:50.146427+00:00",
+      "created_at": "2026-12-01T06:28:50.146427+00:00",
+      "completed_at": "2026-12-01T06:28:50.252434+00:00",
+      "model": {
+        "id": 2,
+        "model_id": "dahana_subang_2026_afb886d0-0753-416e-ad79-4c497154fb39",
+        "model_name": "PT Dahana Subang Rubber Carbon Survey 2026 LOPO Linear Calibration",
+        "version": "1.0.0",
+        "target_pool": "aboveground_biomass_carbon",
+        "target_unit": "Mg C/ha",
+        "status": "experimental",
+        "metadata": {
+          "site": "Ring 3 PT Dahana",
+          "species": [
+            "Hevea brasiliensis"
+          ],
+          "location": "Subang, Jawa Barat",
+          "ecosystem": "rubber_plantation",
+          "survey_year": 2026,
+          "validation_method": "leave_one_plot_out",
+          "validation_sample_unit": "plot-level out-of-fold predictions",
+          "independent_sample_count": 10,
+          "external_holdout_validation": false
+        },
+        "artifact_sha256": "64bc2c97913b4eeb806a8b2e4f2b17f02c7b071f56e1daff7864e40830b39ba6",
+        "is_active": false,
+        "dataset_id": "dahana_subang_2026",
+        "run_id": "afb886d0-0753-416e-ad79-4c497154fb39",
+        "trained_at": "2026-12-01T06:28:50.344052+00:00"
+      }
+    }
+  },
+  "plots": [
+    {
+      "plot_id": "T1",
+      "area_m2": 398.96533203125,
+      "tree_count": 3,
+      "field_agb_carbon_mg_c_ha": 10.850661511968914,
+      "gedi_l4d_prediction_mg_c_ha": 10.46
+    },
+    {
+      "plot_id": "T10",
+      "area_m2": 398.24853515625,
+      "tree_count": 15,
+      "field_agb_carbon_mg_c_ha": 31.50845968743066,
+      "gedi_l4d_prediction_mg_c_ha": 50.69
+    },
+    {
+      "plot_id": "T2",
+      "area_m2": 400.6875,
+      "tree_count": 8,
+      "field_agb_carbon_mg_c_ha": 24.231445043876708,
+      "gedi_l4d_prediction_mg_c_ha": 7.94
+    },
+    {
+      "plot_id": "T3",
+      "area_m2": 397.61328125,
+      "tree_count": 8,
+      "field_agb_carbon_mg_c_ha": 21.599980910652686,
+      "gedi_l4d_prediction_mg_c_ha": 43.6
+    },
+    {
+      "plot_id": "T4",
+      "area_m2": 400.466796875,
+      "tree_count": 6,
+      "field_agb_carbon_mg_c_ha": 15.523025655548343,
+      "gedi_l4d_prediction_mg_c_ha": 40.0
+    },
+    {
+      "plot_id": "T5",
+      "area_m2": 397.78515625,
+      "tree_count": 5,
+      "field_agb_carbon_mg_c_ha": 12.09308467031169,
+      "gedi_l4d_prediction_mg_c_ha": 46.05
+    },
+    {
+      "plot_id": "T6",
+      "area_m2": 398.75390625,
+      "tree_count": 7,
+      "field_agb_carbon_mg_c_ha": 17.11362541933501,
+      "gedi_l4d_prediction_mg_c_ha": 24.32
+    },
+    {
+      "plot_id": "T7",
+      "area_m2": 394.6611328125,
+      "tree_count": 17,
+      "field_agb_carbon_mg_c_ha": 34.931730081413974,
+      "gedi_l4d_prediction_mg_c_ha": 46.6
+    },
+    {
+      "plot_id": "T8",
+      "area_m2": 396.447265625,
+      "tree_count": 19,
+      "field_agb_carbon_mg_c_ha": 43.609243891013115,
+      "gedi_l4d_prediction_mg_c_ha": 47.5
+    },
+    {
+      "plot_id": "T9",
+      "area_m2": 394.21044921875,
+      "tree_count": 2,
+      "field_agb_carbon_mg_c_ha": 6.690843984734715,
+      "gedi_l4d_prediction_mg_c_ha": 39.95
+    }
+  ],
+  "files": [
+    {
+      "source_name": "pt_dahana_subang_2026_transects_with_gedi.geojson",
+      "sha256": "06c57c0fa1f99b902cae8f4cb498737c068a159b339ad2895349e398c14cfb74",
+      "file_kind": "vector"
+    },
+    {
+      "source_name": "pt_dahana_subang_2026_tree_inventory_normalized.csv",
+      "sha256": "636cab87d765faa038cb3e5ab03512248e199d06006a1a9c8ac3402240dbd6fe",
+      "file_kind": "table"
+    },
+    {
+      "source_name": "Laporan Survei PT. Dahana.docx",
+      "sha256": "42b104c8ab799a6d1236cb2819fadc797ed7a21c33a9c660d868fd4541a79088",
+      "file_kind": "report"
+    },
+    {
+      "source_name": "pt_dahana_subang_2026_calibration_plots.geojson",
+      "sha256": "3de66d6ae51635de9bfccca5c63802f79f890f72901fa77205e1aaa1ddb31a8b",
+      "file_kind": "vector"
+    }
+  ],
+  "model_activation": "inactive; experimental only",
+  "limitations": [
+    "GEDI L4D is 30 m, compared with nominal 20 x 20 m field plots.",
+    "GEDI reference year is 2023; field measurements are from 2026.",
+    "Sampling is purposive; LOPO is exploratory and not an independent external validation.",
+    "Only AGB carbon is calibrated. BGB is allometric; SOC, litter, and deadwood were not measured."
+  ]
+}

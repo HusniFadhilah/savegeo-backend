@@ -14,7 +14,10 @@ VERRA_VM0047 = "https://verra.org/methodologies/vm0047-afforestation-reforestati
 VERRA_DSP = "https://verra.org/methodologies-main/application-for-listed-data-service-providers-under-vm0047/"
 VERRA_REVIEWER = "https://verra.org/verra-releases-new-resources-for-arr-projects/"
 VERRA_VMD0054 = "https://verra.org/methodologies/vmd0054-estimating-leakage-from-the-displacement-of-agricultural-activities-v1-1/"
-OFFICIAL_SOURCE_CHECKED_ON = "2026-11-28"
+VERRA_VM0033 = "https://verra.org/methodologies/vm0033-methodology-for-tidal-wetland-and-seagrass-restoration-v2-1/"
+VERRA_VMD0051 = "https://verra.org/methodologies/methods-for-monitoring-of-carbon-stock-changes-and-greenhouse-gas-emissions-and-removals-in-tidal-wetland-restoration-and-conservation-project-activities-m-tw-v1-0/"
+VERRA_VM0033_REVISION_NOTICE = "https://verra.org/consultation-revision-to-tidal-wetland-and-seagrass-restoration-methodology-vm0033/"
+OFFICIAL_SOURCE_CHECKED_ON = "2026-11-30"
 OFFICIAL_SOURCE_DOCUMENTS = [
     {
         "id": "vm0047_v1_1",
@@ -38,6 +41,42 @@ OFFICIAL_SOURCE_DOCUMENTS = [
     },
 ]
 
+VM0033_SOURCE_DOCUMENTS = [
+    {
+        "id": "vm0033_v2_1",
+        "title": "VM0033 Methodology for Tidal Wetland and Seagrass Restoration",
+        "title_id": "VM0033 Metodologi Restorasi Lahan Basah Pasang Surut dan Lamun",
+        "version": "2.1",
+        "document_date": "2023-09-04",
+        "effective_date": "2023-09-04",
+        "url": VERRA_VM0033,
+        "landing_page": VERRA_VM0033,
+    },
+    {
+        "id": "vmd0051_v1_1",
+        "title": "VMD0051 Methods for Monitoring Tidal Wetland Carbon Stock and GHG Changes",
+        "title_id": "VMD0051 Metode Pemantauan Perubahan Stok Karbon dan GRK Lahan Basah Pasang Surut",
+        "version": "1.1",
+        "document_date": "2023-12-18",
+        "effective_date": "2023-12-18",
+        "url": VERRA_VMD0051,
+        "landing_page": VERRA_VMD0051,
+    },
+]
+
+VM0033_REVISION_NOTICES = [
+    {
+        "id": "vm0033_v3_0_public_consultation",
+        "title": "Proposed revision to VM0033 (draft v3.0; not used by this review aid)",
+        "title_id": "Usulan revisi VM0033 (draf v3.0; tidak digunakan oleh daftar periksa ini)",
+        "version": "3.0 draft",
+        "notice_date": "2026-09-03",
+        "consultation_end": "2026-10-05",
+        "status": "draft_not_effective",
+        "url": VERRA_VM0033_REVISION_NOTICE,
+    },
+]
+
 RULES = [
     {"key": "approach", "title": "Approach and applicability", "description": "Record the selected area-based or census-based approach, activity type, and evidence that the project meets that approach's applicability conditions.", "source": VERRA_VM0047, "required": True},
     {"key": "project_boundary_and_start", "title": "Project boundary and start date", "description": "Retain the georeferenced project boundary, version history, start date, eligibility evidence, and boundary updates used for accounting.", "source": VERRA_VM0047, "required": True},
@@ -55,6 +94,18 @@ RULES = [
     {"key": "verification_package", "title": "Verification package and independent review", "description": "Keep traceable versions of monitoring reports, calculations, source data, reviewer findings, corrective actions, and submitted evidence for the verification period.", "source": VERRA_REVIEWER, "required": True},
 ]
 
+VM0033_RULES = [
+    {"key": "activity_and_habitat_eligibility", "title": "Activity and habitat eligibility", "description": "Record the restoration activity, tidal wetland or seagrass habitat, site conditions, eligibility evidence, and any method-specific exclusions for the selected project area.", "source": VERRA_VM0033, "required": True},
+    {"key": "project_boundary_and_strata", "title": "Project boundary and habitat strata", "description": "Retain the georeferenced boundary version, habitat classification, strata or subareas, and documented changes used for this monitoring period.", "source": VERRA_VM0033, "required": True},
+    {"key": "baseline_and_additionality", "title": "Baseline and additionality", "description": "Document the applicable baseline scenario, reference period, additionality route, evidence, and method-specific conditions for the selected restoration activity.", "source": VERRA_VM0033, "required": True},
+    {"key": "biomass_pools_and_monitoring", "title": "Biomass pools and monitoring", "description": "Record included biomass pools, measurement or model methods, sampling design, monitoring dates, uncertainty, and reasons for permitted exclusions.", "source": VERRA_VM0033, "required": True},
+    {"key": "soil_carbon_and_vmd0051", "title": "Soil carbon and VMD0051 monitoring", "description": "Record soil organic carbon depth, sampling interval, laboratory method, stock-change evidence, and the applicable VMD0051 procedures and limitations.", "source": VERRA_VMD0051, "required": True},
+    {"key": "ghg_emissions_and_leakage", "title": "GHG emissions and leakage", "description": "Document applicable project and baseline greenhouse-gas sources, leakage applicability, factors, evidence, monitoring, and method-specific calculations.", "source": VERRA_VM0033, "required": True},
+    {"key": "erosion_submergence_and_sea_level_risk", "title": "Erosion, submergence and sea-level risk", "description": "Retain applicable erosion and submergence monitoring, sea-level-rise risk assessment, area migration evidence, and the required current risk-tool outputs.", "source": VERRA_VM0033, "required": True},
+    {"key": "uncertainty_and_reversal_risk", "title": "Uncertainty and reversal risk", "description": "Document measurement and model uncertainty, sampling design, correlation assumptions, permanence risks, and supporting evidence for the monitoring period.", "source": VERRA_VM0033, "required": True},
+    {"key": "monitoring_report_and_independent_review", "title": "Monitoring report and independent review", "description": "Keep versioned monitoring reports, calculations, source data, reviewer findings, corrective actions, and submitted evidence for the verification period.", "source": VERRA_VM0033, "required": True},
+]
+
 RULE_TRANSLATIONS_ID = {
     "approach": ("Pendekatan dan penerapan", "Catat pendekatan berbasis area atau sensus yang dipilih, jenis kegiatan, serta bukti bahwa proyek memenuhi syarat penerapannya."),
     "project_boundary_and_start": ("Batas proyek dan tanggal mulai", "Simpan batas proyek geospasial, riwayat versinya, tanggal mulai, bukti kelayakan, serta pembaruan batas yang digunakan dalam akuntansi."),
@@ -70,16 +121,47 @@ RULE_TRANSLATIONS_ID = {
     "leakage": ("Kebocoran dan penerapan VMD0054", "Untuk proyek berbasis area, dokumentasikan penerapan kebocoran dan jalur VMD0054, produksi/periode referensi historis, mitigasi, komoditas lintas sektor, faktor, bukti, dan durasi pemantauan. Proyek sensus harus mencatat perlakuan yang ditetapkan metodologi."),
     "non_permanence_and_safeguards": ("Ketidakpermanenan dan perlindungan", "Simpan penilaian risiko pembalikan/bukti buffer, perlindungan, pelibatan pemangku kepentingan, mekanisme pengaduan, dan pemantauan risiko yang teridentifikasi bila berlaku."),
     "verification_package": ("Paket verifikasi dan review independen", "Simpan versi laporan pemantauan, perhitungan, data sumber, temuan peninjau, tindakan korektif, dan bukti yang diajukan untuk periode verifikasi."),
+    "activity_and_habitat_eligibility": ("Kelayakan kegiatan dan habitat", "Catat kegiatan restorasi, habitat lahan basah pasang surut atau lamun, kondisi lokasi, bukti kelayakan, serta pengecualian khusus metodologi untuk wilayah proyek."),
+    "project_boundary_and_strata": ("Batas proyek dan strata habitat", "Simpan versi batas geospasial, klasifikasi habitat, strata atau subwilayah, serta perubahan yang didokumentasikan untuk periode pemantauan ini."),
+    "baseline_and_additionality": ("Baseline dan additionality", "Dokumentasikan skenario baseline, periode referensi, jalur additionality, bukti, dan persyaratan metodologi untuk kegiatan restorasi yang dipilih."),
+    "biomass_pools_and_monitoring": ("Pool biomassa dan pemantauan", "Catat pool biomassa yang dimasukkan, metode pengukuran atau model, rancangan sampling, tanggal pemantauan, ketidakpastian, dan alasan pengecualian yang diizinkan."),
+    "soil_carbon_and_vmd0051": ("Karbon tanah dan pemantauan VMD0051", "Catat kedalaman SOC, interval sampling, metode laboratorium, bukti perubahan stok, serta prosedur dan batasan VMD0051 yang berlaku."),
+    "ghg_emissions_and_leakage": ("Emisi GRK dan kebocoran", "Dokumentasikan sumber gas rumah kaca proyek dan baseline, penerapan kebocoran, faktor, bukti, pemantauan, dan perhitungan khusus metodologi yang berlaku."),
+    "erosion_submergence_and_sea_level_risk": ("Erosi, penenggelaman, dan risiko kenaikan muka laut", "Simpan pemantauan erosi dan penenggelaman yang berlaku, penilaian risiko kenaikan muka laut, bukti migrasi area, dan keluaran perangkat risiko terkini yang diwajibkan."),
+    "uncertainty_and_reversal_risk": ("Ketidakpastian dan risiko pembalikan", "Dokumentasikan ketidakpastian pengukuran dan model, rancangan sampling, asumsi korelasi, risiko permanensi, serta bukti pendukung periode pemantauan."),
+    "monitoring_report_and_independent_review": ("Laporan pemantauan dan review independen", "Simpan laporan pemantauan berversi, perhitungan, data sumber, temuan reviewer, tindakan korektif, dan bukti yang diajukan untuk periode verifikasi."),
 }
 
 def normalize(value: str | None) -> str:
     return "".join((value or "").lower().replace(" ", "").replace("_", "").split())
 
 
-def _supported(project: DmrvProject) -> bool:
-    return normalize(project.methodology_id) in {"vm0047", "verravm0047"} and normalize(
-        project.methodology_version
-    ) in {"1.1", "v1.1"}
+def methodology_profile(methodology_id: str | None, version: str | None) -> dict | None:
+    method = normalize(methodology_id)
+    normalized_version = normalize(version)
+    if method in {"vm0047", "verravm0047"} and normalized_version in {"1.1", "v1.1"}:
+        return {
+            "id": "vm0047_v1_1",
+            "methodology_id": "VM0047",
+            "version": "1.1",
+            "pack_id": "verra-vm0047-v1.1-savegeo-review-aid",
+            "rules": RULES,
+            "sources": OFFICIAL_SOURCE_DOCUMENTS,
+            "notices": [],
+            "approach_options": ["area_based", "census_based"],
+        }
+    if method in {"vm0033", "verravm0033"} and normalized_version in {"2.1", "v2.1"}:
+        return {
+            "id": "vm0033_v2_1",
+            "methodology_id": "VM0033",
+            "version": "2.1",
+            "pack_id": "verra-vm0033-v2.1-savegeo-review-aid",
+            "rules": VM0033_RULES,
+            "sources": VM0033_SOURCE_DOCUMENTS,
+            "notices": VM0033_REVISION_NOTICES,
+            "approach_options": [],
+        }
+    return None
 
 
 def get_checklist(db: Session, principal: Principal, project_id: str) -> dict:
@@ -87,7 +169,8 @@ def get_checklist(db: Session, principal: Principal, project_id: str) -> dict:
     project = db.get(DmrvProject, project_id)
     if project is None:
         raise DmrvError(404, "not_found", "Proyek tidak ditemukan.")
-    supported = _supported(project)
+    profile = methodology_profile(project.methodology_id, project.methodology_version)
+    supported = profile is not None
     assessment = db.execute(
         select(DmrvIntegrityRecord).where(
             DmrvIntegrityRecord.project_id == project_id,
@@ -95,10 +178,16 @@ def get_checklist(db: Session, principal: Principal, project_id: str) -> dict:
             DmrvIntegrityRecord.record_key == "current",
         )
     ).scalar_one_or_none()
-    approach = assessment.payload.get("approach") if assessment else "area_based"
-    saved = {item["key"]: item for item in (assessment.payload.get("items", []) if assessment else [])}
+    approach_options = profile["approach_options"] if profile else []
+    stored_approach = assessment.payload.get("approach") if assessment else None
+    approach = stored_approach if stored_approach in approach_options else (approach_options[0] if approach_options else None)
+    stored_pack_id = assessment.payload.get("pack_id") if assessment else None
+    legacy_vm0047_record = bool(profile and profile["id"] == "vm0047_v1_1" and stored_pack_id is None)
+    saved_is_compatible = bool(profile and (stored_pack_id == profile["pack_id"] or legacy_vm0047_record))
+    saved_items = assessment.payload.get("items", []) if assessment and saved_is_compatible else []
+    saved = {item["key"]: item for item in saved_items}
     rules = []
-    for rule in RULES if supported else []:
+    for rule in profile["rules"] if profile else []:
         saved_item = saved.get(rule["key"], {})
         initial_status = "not_applicable" if rule.get("approach") and rule["approach"] != approach else "not_assessed"
         rule_key = str(rule["key"])
@@ -110,14 +199,16 @@ def get_checklist(db: Session, principal: Principal, project_id: str) -> dict:
         "methodology_id": project.methodology_id,
         "methodology_version": project.methodology_version,
         "supported": supported,
-        "pack_id": "verra-vm0047-v1.1-savegeo-review-aid" if supported else None,
+        "pack_id": profile["pack_id"] if profile else None,
         # Kept for older API clients. The source check date below is not a reviewer approval.
         "reviewed_on": None,
         "source_checked_on": OFFICIAL_SOURCE_CHECKED_ON if supported else None,
-        "official_sources": OFFICIAL_SOURCE_DOCUMENTS if supported else [],
+        "official_sources": profile["sources"] if profile else [],
+        "revision_notices": profile["notices"] if profile else [],
+        "calculation_status": "not_implemented" if supported else None,
         "expert_review_status": "not_recorded_for_pack" if supported else None,
         "approach": approach if supported else None,
-        "approach_options": ["area_based", "census_based"] if supported else [],
+        "approach_options": approach_options,
         "items": rules,
         "record_id": assessment.id if assessment else None,
         "revision": assessment.revision if assessment else 0,
@@ -131,16 +222,28 @@ def get_checklist(db: Session, principal: Principal, project_id: str) -> dict:
     }
 
 
-def validate_checklist(db: Session, project_id: str, approach: str, items: list[dict]) -> None:
+def validate_checklist(
+    db: Session, project_id: str, approach: str | None, items: list[dict], pack_id: str | None = None
+) -> dict:
     project = db.get(DmrvProject, project_id)
-    if project is None or not _supported(project):
-        raise DmrvError(422, "methodology_pack_unavailable", "Paket aturan hanya tersedia untuk VM0047 v1.1.")
-    keys = {rule["key"] for rule in RULES}
+    profile = methodology_profile(project.methodology_id, project.methodology_version) if project else None
+    if project is None or profile is None:
+        raise DmrvError(422, "methodology_pack_unavailable", "Paket daftar periksa tidak tersedia untuk versi metodologi proyek ini.")
+    if pack_id is not None and pack_id != profile["pack_id"]:
+        raise DmrvError(409, "methodology_pack_changed", "Versi paket metodologi berubah. Muat ulang daftar periksa sebelum menyimpan.")
+    approach_options = profile["approach_options"]
+    if approach_options and approach not in approach_options:
+        raise DmrvError(422, "methodology_approach_required", "Pilih pendekatan yang tersedia pada paket metodologi ini.")
+    if not approach_options and approach is not None:
+        raise DmrvError(422, "methodology_approach_not_applicable", "Paket metodologi ini tidak menggunakan pilihan pendekatan VM0047.")
+    rules = profile["rules"]
+    keys = {rule["key"] for rule in rules}
     if {item["key"] for item in items} != keys:
         raise DmrvError(422, "methodology_items_mismatch", "Daftar butir harus mengikuti paket metodologi proyek.")
     for item in items:
-        rule = next(rule for rule in RULES if rule["key"] == item["key"])
+        rule = next(rule for rule in rules if rule["key"] == item["key"])
         conditional_approach = rule.get("approach")
         should_be_not_applicable = bool(conditional_approach and conditional_approach != approach)
         if (item["status"] == "not_applicable") != should_be_not_applicable:
             raise DmrvError(422, "methodology_applicability_mismatch", "Tandai butir bersyarat sesuai pendekatan proyek.")
+    return profile

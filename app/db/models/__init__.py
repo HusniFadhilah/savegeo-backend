@@ -49,6 +49,7 @@ from app.db.models.carbon_calibration import (
     CarbonCalibrationFile,
     CarbonCalibrationModel,
     CarbonCalibrationRun,
+    CarbonSoilSample,
     FieldPlot,
     FieldTree,
 )
@@ -101,6 +102,7 @@ __all__ = [
     "CarbonCalibrationFile",
     "CarbonCalibrationModel",
     "CarbonCalibrationRun",
+    "CarbonSoilSample",
     "FieldPlot",
     "FieldTree",
     "DmrvProject",

@@ -7,6 +7,7 @@ import datetime as dt
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import select
@@ -46,6 +47,26 @@ def setup_project(client, factory):
                                     status="in_progress", created_by="admin:1"))
         db.commit()
     return org, project, period
+
+
+def test_vm0033_methodology_sources_are_pinned_into_analysis_snapshot():
+    method = service._methodology_snapshot(
+        SimpleNamespace(methodology_id="VM0033", methodology_version="2.1")
+    )
+
+    assert method["source_status"] == "official_sources_pinned"
+    assert method["review_aid_pack_id"] == "verra-vm0033-v2.1-savegeo-review-aid"
+    assert method["calculation_status"] == "not_implemented"
+    assert method["net_project_outcome"] is None
+    assert [source["id"] for source in method["official_sources"]] == ["vm0033_v2_1", "vmd0051_v1_1"]
+    assert method["revision_notices"][0]["status"] == "draft_not_effective"
+
+    accounting = analysis_handler._carbon_mrv_status(
+        {"carbon_provenance": {"methodology": method}}, {}
+    )["accounting"]
+    assert accounting["official_sources"] == method["official_sources"]
+    assert accounting["revision_notices"] == method["revision_notices"]
+    assert accounting["calculation_status"] == "not_implemented"
 
 
 def submit(client, project, period, key=None, **changes):

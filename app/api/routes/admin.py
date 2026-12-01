@@ -270,9 +270,24 @@ def forgot_password(payload: PasswordForgotRequest, request: Request, db: Sessio
     token = create_admin_password_reset_token(admin)
     reset_url = f"{settings.frontend_base_url.rstrip('/')}/reset-password#kind=admin&token={token}"
     try:
-        send_password_reset_email(admin.email, admin.username, reset_url)
+        send_password_reset_email(
+            admin.email, admin.username, reset_url,
+            request_id=getattr(request.state, "request_id", None),
+        )
     except EmailDeliveryError as exc:
-        raise HTTPException(status_code=503, detail=f"Gagal mengirim email reset password: {exc}") from exc
+        request_id = getattr(request.state, "request_id", "unknown")
+        logger.warning(
+            "Admin password reset email unavailable request_id=%s error_type=%s",
+            request_id,
+            type(exc).__name__,
+        )
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "password_reset_email_unavailable",
+                "message": "Email pengaturan ulang belum dapat dikirim. Coba lagi nanti atau hubungi administrator.",
+            },
+        ) from exc
 
     return {"message": RESET_REQUEST_MESSAGE}
 

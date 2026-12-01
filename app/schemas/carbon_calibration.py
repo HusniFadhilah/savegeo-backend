@@ -164,3 +164,26 @@ class CalibrationReviewDecision(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     reason: str = Field(min_length=3, max_length=1000)
+
+
+class PlotCoordinateCorrection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    plot_id: str = Field(min_length=1, max_length=32)
+    latitude: float = Field(ge=-90, le=90, allow_inf_nan=False)
+    longitude: float = Field(ge=-180, le=180, allow_inf_nan=False)
+    source: CalibrationSourceReference
+
+
+class PlotCoordinateReconciliation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(min_length=3, max_length=1000)
+    corrections: list[PlotCoordinateCorrection] = Field(min_length=1, max_length=100)
+
+    @model_validator(mode="after")
+    def require_unique_plots(self) -> PlotCoordinateReconciliation:
+        plot_ids = [item.plot_id for item in self.corrections]
+        if len(plot_ids) != len(set(plot_ids)):
+            raise ValueError("Each plot_id may appear only once in a coordinate reconciliation")
+        return self

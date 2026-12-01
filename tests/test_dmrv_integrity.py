@@ -86,7 +86,7 @@ def test_methodology_checklist_identifies_official_sources_without_claiming_expe
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["supported"] is True
-    assert body["source_checked_on"] == "2026-11-28"
+    assert body["source_checked_on"] == "2026-11-30"
     assert body["reviewed_on"] is None
     assert body["expert_review_status"] == "not_recorded_for_pack"
     assert body["qualification_id"] == "internal_review_aid"
@@ -96,6 +96,96 @@ def test_methodology_checklist_identifies_official_sources_without_claiming_expe
     ]
     assert body["official_sources"][0]["url"].endswith("VM0047-v1.1_Final.pdf")
     assert all("title_id" in item and "description_id" in item for item in body["items"])
+    assert body["calculation_status"] == "not_implemented"
+    legacy_client_save = call(
+        client,
+        "PUT",
+        f"/dmrv/projects/{project_id}/integrity/records/methodology_check/current",
+        if_match='"0"',
+        json={
+            "title": "Legacy VM0047 client draft",
+            "status": "draft",
+            "payload": {
+                "approach": "area_based",
+                "items": [
+                    {
+                        "key": item["key"],
+                        "status": "not_assessed" if item.get("approach") != "census_based" else "not_applicable",
+                        "notes": "",
+                        "evidence": [],
+                    }
+                    for item in body["items"]
+                ],
+            },
+        },
+    )
+    assert legacy_client_save.status_code == 200, legacy_client_save.text
+    assert legacy_client_save.json()["result"]["pack_id"] == body["pack_id"]
+
+
+def test_vm0033_review_aid_is_versioned_and_never_claims_calculation(ienv):
+    client, _ = ienv
+    project_id = create(
+        client,
+        key="vm0033-project",
+        payload={**PROJECT, "name": "Pilot lamun", "methodology_id": "VM0033", "methodology_version": "2.1"},
+    ).json()["id"]
+    base = f"/dmrv/projects/{project_id}/integrity"
+    response = call(client, "GET", f"{base}/methodology-checklist")
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["supported"] is True
+    assert body["pack_id"] == "verra-vm0033-v2.1-savegeo-review-aid"
+    assert body["approach"] is None and body["approach_options"] == []
+    assert body["calculation_status"] == "not_implemented"
+    assert [source["id"] for source in body["official_sources"]] == ["vm0033_v2_1", "vmd0051_v1_1"]
+    assert body["revision_notices"][0]["status"] == "draft_not_effective"
+    assert body["revision_notices"][0]["version"] == "3.0 draft"
+    assert all("title_id" in item and "description_id" in item for item in body["items"])
+
+    saved = call(
+        client,
+        "PUT",
+        f"{base}/records/methodology_check/current",
+        if_match='"0"',
+        json={
+            "title": "VM0033 evidence review",
+            "status": "draft",
+            "payload": {
+                "pack_id": body["pack_id"],
+                "approach": None,
+                "items": [
+                    {"key": item["key"], "status": "not_assessed", "notes": "", "evidence": []}
+                    for item in body["items"]
+                ],
+            },
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["result"]["pack_id"] == body["pack_id"]
+    assert saved.json()["result"]["calculation_status"] == "not_implemented"
+
+    stale = call(
+        client,
+        "PUT",
+        f"{base}/records/methodology_check/current",
+        if_match='"1"',
+        json={
+            "title": "Stale review aid",
+            "status": "draft",
+            "payload": {
+                "pack_id": "verra-vm0033-v3.0-savegeo-review-aid",
+                "approach": None,
+                "items": [
+                    {"key": item["key"], "status": "not_assessed", "notes": "", "evidence": []}
+                    for item in body["items"]
+                ],
+            },
+        },
+    )
+    assert stale.status_code == 409
+    assert stale.json()["code"] == "methodology_pack_changed"
 
 
 def test_methodology_checklist_does_not_apply_rules_to_unsupported_version(ienv):
@@ -113,6 +203,22 @@ def test_methodology_checklist_does_not_apply_rules_to_unsupported_version(ienv)
     assert body["official_sources"] == []
     assert body["source_checked_on"] is None
     assert body["qualification_id"] == "unsupported_version"
+    assert body["items"] == []
+
+
+def test_vm0033_consultation_draft_is_not_supported_as_active_methodology(ienv):
+    client, _ = ienv
+    project_id = create(
+        client,
+        key="vm0033-draft-project",
+        payload={**PROJECT, "name": "Draft method", "methodology_id": "VM0033", "methodology_version": "3.0"},
+    ).json()["id"]
+    body = call(client, "GET", f"/dmrv/projects/{project_id}/integrity/methodology-checklist").json()
+
+    assert body["supported"] is False
+    assert body["official_sources"] == []
+    assert body["revision_notices"] == []
+    assert body["calculation_status"] is None
     assert body["items"] == []
 
 

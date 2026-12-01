@@ -1,0 +1,412 @@
+{
+  "type": "FeatureCollection",
+  "name": "pt_dahana_subang_2026_transects",
+  "crs": {
+    "type": "name",
+    "properties": {
+      "name": "EPSG:32748"
+    }
+  },
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "plot_id": "T1",
+        "transect_id": "T1",
+        "nominal_width_m": 20,
+        "nominal_height_m": 20,
+        "nominal_area_m2": 400,
+        "gnss_polygon_area_m2": 398.965,
+        "coordinate_source": "Laporan Survei PT Dahana 2026, four GNSS corners",
+        "source_sha256": "42b104c8ab799a6d1236cb2819fadc797ed7a21c33a9c660d868fd4541a79088"
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              813836.432,
+              9270188.58
+            ],
+            [
+              813855.85,
+              9270193.259
+            ],
+            [
+              813851.179,
+              9270212.677
+            ],
+            [
+              813831.758,
+              9270208.0
+            ],
+            [
+              813836.432,
+              9270188.58
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "plot_id": "T2",
+        "transect_id": "T2",
+        "nominal_width_m": 20,
+        "nominal_height_m": 20,
+        "nominal_area_m2": 400,
+        "gnss_polygon_area_m2": 400.688,
+        "coordinate_source": "Laporan Survei PT Dahana 2026, four GNSS corners",
+        "source_sha256": "42b104c8ab799a6d1236cb2819fadc797ed7a21c33a9c660d868fd4541a79088"
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              813855.841,
+              9270193.342
+            ],
+            [
+              813875.917,
+              9270193.123
+            ],
+            [
+              813876.139,
+              9270213.093
+            ],
+            [
+              813856.084,
+              9270213.305
+            ],
+            [
+              813855.841,
+              9270193.342
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "plot_id": "T3",
+        "transect_id": "T3",
+        "nominal_width_m": 20,
+        "nominal_height_m": 20,
+        "nominal_area_m2": 400,
+        "gnss_polygon_area_m2": 397.613,
+        "coordinate_source": "Laporan Survei PT Dahana 2026, four GNSS corners",
+        "source_sha256": "42b104c8ab799a6d1236cb2819fadc797ed7a21c33a9c660d868fd4541a79088"
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              813861.336,
+              9270230.838
+            ],
+            [
+              813881.285,
+              9270230.679
+            ],
+            [
+              813881.484,
+              9270250.642
+            ],
+            [
+              813861.561,
+              9270250.761
+            ],
+            [
+              813861.336,
+              9270230.838
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "plot_id": "T4",
+        "transect_id": "T4",
+        "nominal_width_m": 20,
+        "nominal_height_m": 20,
+        "nominal_area_m2": 400,
+        "gnss_polygon_area_m2": 400.467,
+        "coordinate_source": "Laporan Survei PT Dahana 2026, four GNSS corners",
+        "source_sha256": "42b104c8ab799a6d1236cb2819fadc797ed7a21c33a9c660d868fd4541a79088"
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              813839.987,
+              9270262.575
+            ],
+            [
+              813859.963,
+              9270262.575
+            ],
+            [
+              813860.36,
+              9270282.287
+            ],
+            [
+              813840.251,
+              9270282.816
+            ],
+            [
+              813839.987,
+              9270262.575
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "plot_id": "T5",
+        "transect_id": "T5",
+        "nominal_width_m": 20,
+        "nominal_height_m": 20,
+        "nominal_area_m2": 400,
+        "gnss_polygon_area_m2": 397.785,
+        "coordinate_source": "Laporan Survei PT Dahana 2026, four GNSS corners",
+        "source_sha256": "42b104c8ab799a6d1236cb2819fadc797ed7a21c33a9c660d868fd4541a79088"
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              813857.449,
+              9270283.609
+            ],
+            [
+              813877.557,
+              9270283.477
+            ],
+            [
+              813877.69,
+              9270303.321
+            ],
+            [
+              813857.846,
+              9270303.586
+            ],
+            [
+              813857.449,
+              9270283.609
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "plot_id": "T6",
+        "transect_id": "T6",
+        "nominal_width_m": 20,
+        "nominal_height_m": 20,
+        "nominal_area_m2": 400,
+        "gnss_polygon_area_m2": 398.754,
+        "coordinate_source": "Laporan Survei PT Dahana 2026, four GNSS corners",
+        "source_sha256": "42b104c8ab799a6d1236cb2819fadc797ed7a21c33a9c660d868fd4541a79088"
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              814029.624,
+              9270255.46
+            ],
+            [
+              814048.436,
+              9270248.713
+            ],
+            [
+              814055.104,
+              9270267.445
+            ],
+            [
+              814036.181,
+              9270274.248
+            ],
+            [
+              814029.624,
+              9270255.46
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "plot_id": "T7",
+        "transect_id": "T7",
+        "nominal_width_m": 20,
+        "nominal_height_m": 20,
+        "nominal_area_m2": 400,
+        "gnss_polygon_area_m2": 394.661,
+        "coordinate_source": "Laporan Survei PT Dahana 2026, four GNSS corners",
+        "source_sha256": "42b104c8ab799a6d1236cb2819fadc797ed7a21c33a9c660d868fd4541a79088"
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              814016.634,
+              9270269.551
+            ],
+            [
+              814035.948,
+              9270274.313
+            ],
+            [
+              814031.45,
+              9270293.562
+            ],
+            [
+              814012.136,
+              9270288.998
+            ],
+            [
+              814016.634,
+              9270269.551
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "plot_id": "T8",
+        "transect_id": "T8",
+        "nominal_width_m": 20,
+        "nominal_height_m": 20,
+        "nominal_area_m2": 400,
+        "gnss_polygon_area_m2": 396.447,
+        "coordinate_source": "Laporan Survei PT Dahana 2026, four GNSS corners",
+        "source_sha256": "42b104c8ab799a6d1236cb2819fadc797ed7a21c33a9c660d868fd4541a79088"
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              813981.39,
+              9270269.336
+            ],
+            [
+              814001.393,
+              9270269.124
+            ],
+            [
+              814001.498,
+              9270289.074
+            ],
+            [
+              813981.708,
+              9270289.233
+            ],
+            [
+              813981.39,
+              9270269.336
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "plot_id": "T9",
+        "transect_id": "T9",
+        "nominal_width_m": 20,
+        "nominal_height_m": 20,
+        "nominal_area_m2": 400,
+        "gnss_polygon_area_m2": 394.21,
+        "coordinate_source": "Laporan Survei PT Dahana 2026, four GNSS corners",
+        "source_sha256": "42b104c8ab799a6d1236cb2819fadc797ed7a21c33a9c660d868fd4541a79088"
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              814007.042,
+              9270209.924
+            ],
+            [
+              814025.43,
+              9270217.796
+            ],
+            [
+              814017.559,
+              9270235.986
+            ],
+            [
+              813999.369,
+              9270228.181
+            ],
+            [
+              814007.042,
+              9270209.924
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "plot_id": "T10",
+        "transect_id": "T10",
+        "nominal_width_m": 20,
+        "nominal_height_m": 20,
+        "nominal_area_m2": 400,
+        "gnss_polygon_area_m2": 398.249,
+        "coordinate_source": "Laporan Survei PT Dahana 2026, four GNSS corners",
+        "source_sha256": "42b104c8ab799a6d1236cb2819fadc797ed7a21c33a9c660d868fd4541a79088"
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              813949.41,
+              9270219.676
+            ],
+            [
+              813965.602,
+              9270231.529
+            ],
+            [
+              813953.855,
+              9270247.51
+            ],
+            [
+              813937.662,
+              9270235.762
+            ],
+            [
+              813949.41,
+              9270219.676
+            ]
+          ]
+        ]
+      }
+    }
+  ]
+}
