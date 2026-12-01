@@ -53,7 +53,9 @@ def test_secret_rows_are_stored_sealed_and_read_back_transparently(keyring, sess
     session.commit()
     for key in (SECRET_KEY_NAME, POOL_KEY_NAME):
         stored = _raw(session, key)
-        assert stored.startswith(config_secrets.PREFIX) and "fixture" not in stored and "k1" not in stored
+        assert stored.startswith(config_secrets.PREFIX)
+        envelope = base64.urlsafe_b64decode(stored[len(config_secrets.PREFIX):])
+        assert b"sk-fixture-value" not in envelope and b"k1,k2" not in envelope  # a base64 text check would be flaky
     assert _raw(session, "ai.model") == "plain-model"
     session.expire_all()
     assert session.query(SystemConfig).filter_by(key=SECRET_KEY_NAME).one().value == "sk-fixture-value"
