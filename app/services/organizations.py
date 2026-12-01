@@ -10,6 +10,7 @@ import hashlib
 import json
 import secrets
 import uuid
+from typing import Any, cast
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -55,7 +56,7 @@ def _lock(db: Session, organization_id: str) -> Organization:
 
 
 def _out(org: Organization, role: str) -> OrganizationOut:
-    return OrganizationOut(id=org.id, name=org.name, role=role, revision=org.revision, personal=org.personal_owner is not None)
+    return OrganizationOut(id=org.id, name=org.name, role=cast(Any, role), revision=org.revision, personal=org.personal_owner is not None)
 
 
 def _audit(db: Session, principal: Principal, org_id: str, action: str, after: dict) -> None:
@@ -116,7 +117,7 @@ def list_members(db: Session, org_id: str, principal: Principal) -> list[dict]:
                       .order_by(OrganizationMember.created_at, OrganizationMember.id)).all()
     result = []
     for member in rows:
-        account = db.get(User if member.principal_type == "user" else AdminUser, member.principal_id)
+        account = cast("User | AdminUser | None", db.get(User if member.principal_type == "user" else AdminUser, member.principal_id))
         result.append({"id": member.id, "principal_type": member.principal_type, "username": account.username if account else None,
                        "full_name": account.full_name if account else None, "role": member.role, "is_active": member.is_active})
     return result
@@ -135,7 +136,7 @@ def change_member(db: Session, org_id: str, member_id: str, principal: Principal
         if target.role == "owner" and target.is_active and (change.role != "owner" or not change.is_active):
             owners = db.scalar(select(func.count()).select_from(OrganizationMember).where(
                 OrganizationMember.organization_id == org_id, OrganizationMember.role == "owner", OrganizationMember.is_active.is_(True)))
-            if owners <= 1:
+            if (owners or 0) <= 1:
                 raise DmrvError(409, "last_owner", "Tetapkan pemilik pengganti sebelum menonaktifkan atau menurunkan pemilik terakhir.")
         target.role, target.is_active = change.role, change.is_active
         _audit(db, principal, org_id, "organization.member.update", {"member_id": member_id, **change.model_dump()})

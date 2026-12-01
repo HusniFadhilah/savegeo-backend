@@ -7,6 +7,7 @@ import hashlib
 import json
 import re
 import uuid
+from typing import Any
 from collections import defaultdict
 from pathlib import Path
 from urllib.parse import urlparse
@@ -61,6 +62,8 @@ from app.services.dmrv.authz import Principal, authorize
 from app.services.dmrv.errors import DmrvError
 from app.services.dmrv.integrity_calculations import spatial_validation, stock_change
 from app.services.dmrv import carbon_features
+from app.core.typing_helpers import rows_affected
+from app.services.dmrv.lookup import require_row
 
 
 def _criterion(category, key, title, title_en, required=True):
@@ -106,7 +109,7 @@ CATALOG = [
         False,
     ),
 ]
-SCHEMAS = {
+SCHEMAS: dict[str, Any] = {  # category -> pydantic model class
     "operations": ProjectOperationsInput,
     "readiness": EvidenceInput,
     "safeguard": EvidenceInput,
@@ -190,7 +193,7 @@ def _field_capture_evidence(db: Session, project_id: str, capture_ids: list[str]
     if len(captures) != len(capture_ids):
         raise DmrvError(422, "field_capture_not_found", "Semua bukti lapangan harus berasal dari proyek ini.")
     target_year = str(period)[:4]
-    summaries = [{
+    summaries: list[dict[str, Any]] = [{
         "capture_id": row.capture_id,
         "plot_code": row.plot_code,
         "observed_at": row.observed_at.isoformat(),
@@ -260,7 +263,7 @@ def _calculated(db: Session, project_id: str, category: str, data) -> dict:
         }
     if category == "methodology_calc":
         from app.services.dmrv.methodology import normalize
-        project = db.get(DmrvProject, project_id)
+        project = require_row(db.get(DmrvProject, project_id), "Proyek")
         if project is None or normalize(project.methodology_id) not in {"vm0047", "verravm0047"} or normalize(project.methodology_version) not in {"1.1", "v1.1"}:
             raise DmrvError(422, "methodology_mismatch", "Proyek harus memakai VM0047 v1.1 yang sama dengan input kalkulasi.")
         period = None
@@ -540,7 +543,7 @@ def _calculated(db: Session, project_id: str, category: str, data) -> dict:
         return result
     if category != "accounting":
         return {}
-    project = db.get(DmrvProject, project_id)
+    project = require_row(db.get(DmrvProject, project_id), "Proyek")
     if (project.methodology_id, project.methodology_version) != (
         data.methodology_id,
         data.methodology_version,
@@ -553,7 +556,7 @@ def _calculated(db: Session, project_id: str, category: str, data) -> dict:
     period = db.get(DmrvMonitoringPeriod, data.period_id)
     if period is None or period.project_id != project_id:
         raise DmrvError(422, "invalid_period", "Pilih periode monitoring proyek ini.")
-    boundary = db.get(BoundaryVersion, period.boundary_version_id)
+    boundary = require_row(db.get(BoundaryVersion, period.boundary_version_id), "Versi batas")
     result = stock_change(data, boundary.area_ha)
     result.update(
         boundary_version=boundary.version,
@@ -657,7 +660,7 @@ def save_record(
                     review_reason=None,
                 )
             )
-            if changed.rowcount != 1:
+            if rows_affected(changed) != 1:
                 raise DmrvError(412, "revision_mismatch", "Penilaian berubah; muat ulang.")
             db.refresh(row)
         retain_revision(db, row, principal, before, request_id=request_id)
@@ -742,7 +745,7 @@ def review_record(
                 updated_at=moment,
             )
         )
-        if changed.rowcount != 1:
+        if rows_affected(changed) != 1:
             raise DmrvError(412, "revision_mismatch", "Penilaian berubah; muat ulang.")
         db.refresh(row)
         retain_revision(db, row, principal, before, data.reason, request_id)
@@ -773,9 +776,15 @@ def readiness(records) -> dict:
     }
 
 
+def _pairs(rows: Any) -> dict[str, int]:
+    """Turn ``(key, count)`` result rows into a dict (``Row`` is not a ``tuple`` for typing)."""
+    return {str(key): int(value) for key, value in rows}
+
+
 def workspace(db: Session, principal: Principal, project_id: str, *, full: bool = False) -> dict:
     authorize(db, project_id, principal, "accounting.read")
     model = DmrvIntegrityRecord
+    summary_rows: Any
     if full:
         rows = (
             db.execute(select(model).where(model.project_id == project_id).order_by(model.updated_at.desc()))
@@ -787,7 +796,9 @@ def workspace(db: Session, principal: Principal, project_id: str, *, full: bool 
     else:
         # Exclude large observation arrays in SQL, before transfer or Python allocation.
         # Full inputs remain available in the record/history and the review export.
-        if db.bind.dialect.name == "postgresql":
+        payload: Any
+        result: Any
+        if db.get_bind().dialect.name == "postgresql":
             payload = model.payload.op("-")("pairs").op("-")("plots").op("-")("rows")
             result = model.result.op("-")("oof").op("-")("rows")
         else:
@@ -904,7 +915,7 @@ def registry_check(db: Session, project_id: str, records=None) -> dict:
     conflicts = []
     for record in own:
         p = record.payload
-        candidates = other_payloads + [r.payload for r in own if r.id != record.id]
+        candidates = list(other_payloads) + [r.payload for r in own if r.id != record.id]
         count = sum(
             str(p["registry"]).strip().casefold() == str(q["registry"]).strip().casefold()
             and str(p["serial_prefix"]).strip().casefold() == str(q["serial_prefix"]).strip().casefold()
@@ -998,10 +1009,10 @@ def portfolio(
         .order_by(BoundaryVersion.version.desc())
     ).all()
     areas: dict[int, float] = {}
-    for row in bounds:
-        areas.setdefault(row.project_id, row.area_ha)
+    for bound_row in bounds:
+        areas.setdefault(bound_row.project_id, bound_row.area_ha)
     today = dt.datetime.now(dt.UTC).date()
-    overdue = dict(
+    overdue: dict[str, int] = _pairs(
         db.execute(
             select(DmrvMonitoringPeriod.project_id, func.count())
             .where(
@@ -1012,21 +1023,21 @@ def portfolio(
             .group_by(DmrvMonitoringPeriod.project_id)
         ).all()
     )
-    plots = dict(
+    plots: dict[str, int] = _pairs(
         db.execute(
             select(SurveyPlot.project_id, func.count())
             .where(SurveyPlot.project_id.in_(ids))
             .group_by(SurveyPlot.project_id)
         ).all()
     )
-    packages = dict(
+    packages: dict[str, int] = _pairs(
         db.execute(
             select(DmrvEvidencePackage.project_id, func.count())
             .where(DmrvEvidencePackage.project_id.in_(ids))
             .group_by(DmrvEvidencePackage.project_id)
         ).all()
     )
-    findings = dict(
+    findings: dict[str, int] = _pairs(
         db.execute(
             select(DmrvSubmission.project_id, func.count())
             .join(DmrvReviewFinding, DmrvReviewFinding.submission_id == DmrvSubmission.id)

@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
-from typing import Any
+from typing import Any, cast
 
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
@@ -38,6 +38,8 @@ from app.services.dmrv.authz import (
 )
 from app.services.dmrv.boundary import BoundaryError, overlap_summary, validate_boundary
 from app.services.dmrv.errors import DmrvError
+from app.core.typing_helpers import rows_affected
+from app.services.dmrv.lookup import require_row
 
 
 def _authorize(db: Session, project_id: str, principal: Principal, action: str) -> str:
@@ -83,7 +85,7 @@ def create_project(
     project = DmrvProject(id=str(uuid.uuid4()), **payload.model_dump())
     if payload.organization_id:
         from app.db.models.organization import Organization
-        project.organization = db.get(Organization, payload.organization_id).name
+        project.organization = require_row(db.get(Organization, payload.organization_id), "Organisasi").name
     try:
         db.add(project)
         db.flush()
@@ -122,12 +124,12 @@ def list_projects(db: Session, principal: Principal) -> list[ProjectOut]:
         .order_by(DmrvProject.created_at.desc())
     ).all()
     from app.services.organizations import filter_projects
-    return [_project_out(project, role) for project, role in filter_projects(db, principal, rows)]
+    return [_project_out(project, role) for project, role in filter_projects(db, principal, cast(Any, rows))]
 
 
 def get_project(db: Session, principal: Principal, project_id: str) -> ProjectOut:
     role = _authorize(db, project_id, principal, "project.read")
-    return _project_out(db.get(DmrvProject, project_id), role)
+    return _project_out(require_row(db.get(DmrvProject, project_id), "Proyek"), role)
 
 
 def update_project(
@@ -136,7 +138,7 @@ def update_project(
 ) -> ProjectOut:
     role = _authorize(db, project_id, principal, "project.write")
     changes = payload.model_dump(exclude_unset=True)
-    project = db.get(DmrvProject, project_id)
+    project = require_row(db.get(DmrvProject, project_id), "Proyek")
     methodology_fields = {"methodology_id", "methodology_version"}
     methodology_changed = any(
         key in methodology_fields and value != getattr(project, key)
@@ -164,7 +166,7 @@ def update_project(
             .where(DmrvProject.id == project_id, DmrvProject.revision == if_match_revision)
             .values(**changes, revision=if_match_revision + 1)
         )
-        if result.rowcount != 1:
+        if rows_affected(result) != 1:
             raise DmrvError(412, "revision_mismatch", "Proyek sudah berubah sejak Anda memuatnya; muat ulang.")
         record_audit(
             db, principal=principal, action="project.update", resource_type="project",
@@ -177,7 +179,7 @@ def update_project(
         db.rollback()
         raise
     db.expire_all()
-    return _project_out(db.get(DmrvProject, project_id), role)
+    return _project_out(require_row(db.get(DmrvProject, project_id), "Proyek"), role)
 
 
 def add_member(
@@ -190,7 +192,7 @@ def add_member(
     account = db.execute(select(account_model).where(account_model.username == payload.username)).scalar_one_or_none()
     if account is None or not account.is_active:
         raise DmrvError(422, "unknown_account", "Akun tidak ditemukan.")
-    project = db.get(DmrvProject, project_id)
+    project = require_row(db.get(DmrvProject, project_id), "Proyek")
     if project.organization_id:
         from app.services.organizations import require_member
         require_member(db, project.organization_id, Principal(payload.principal_type, account.id))

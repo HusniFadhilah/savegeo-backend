@@ -283,10 +283,10 @@ def get_carbon_dataset_list(
         if require_model and not model_names:
             continue
 
-        meta = get_dataset_meta(key)
-        meta = dataset_repo.apply_override(meta, overrides.get(key))
-        if meta is None:
+        overridden = dataset_repo.apply_override(get_dataset_meta(key), overrides.get(key))
+        if overridden is None:
             continue  # admin deactivated this dataset
+        meta = overridden
         # Extent masks are useful as spatial filters, but are not carbon-density
         # references and must not appear in the stock-estimation dataset picker.
         if meta.get("ingestion_method") == "mask_only":
@@ -1051,7 +1051,7 @@ def analyze_carbon(db: Session, data: dict) -> dict:
     if "aoi" not in data:
         raise AnalysisError("Missing required field: aoi", 400)
 
-    pool_meta = CARBON_DATASET_REGISTRY.get(data.get("reference_dataset"), {})
+    pool_meta = CARBON_DATASET_REGISTRY.get(str(data.get("reference_dataset") or ""), {})
     builtin = get_builtin_carbon_model(data.get("model_name"), db=db)
     if (builtin and not data.get("reference_only") and not data.get("load_only")) or (pool_meta.get("pool_analysis") and (data.get("reference_only") or data.get("load_only") or not data.get("model_name"))):
         if not pool_meta.get("pool_analysis") and not (builtin and (builtin["metadata_json"].get("method") == "saved_reference_ensemble" or (data.get("reference_dataset") == "SPAWN" and builtin["metadata_json"].get("training_mode") == "reference_raster"))):
@@ -1075,11 +1075,11 @@ def analyze_carbon(db: Session, data: dict) -> dict:
                 reference_dataset == "CHLORIS_AGB_STOCK"
                 or (
                     reference_dataset in CARBON_EXTERNAL_REGISTRY
-                    and get_external_carbon_meta(reference_dataset).get("ingestion_method") == "cog_rasterio"
+                    and (get_external_carbon_meta(reference_dataset) or {}).get("ingestion_method") == "cog_rasterio"
                 )
                 or (
                     reference_dataset in CARBON_EXTERNAL_REGISTRY
-                    and get_external_carbon_meta(reference_dataset).get("ingestion_method") == "soilgrids_rest"
+                    and (get_external_carbon_meta(reference_dataset) or {}).get("ingestion_method") == "soilgrids_rest"
                 )
                 or reference_dataset in CARBON_DATASET_REGISTRY
         )

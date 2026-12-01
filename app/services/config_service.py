@@ -163,7 +163,7 @@ def get_analysis_defaults(db: Session) -> dict:
     palette_raw = get_setting(db, "carbon.vis_palette", settings.carbon_vis_palette)
     config_defaults = {entry[0]: entry[1] for entry in DEFAULT_CONFIGS}
     pool_visualization = {}
-    pool_map_resolution = {}
+    pool_map_resolution: dict[str, int | str] = {}
     for pool in _CARBON_POOLS:
         prefix = f"carbon.pool.{pool}"
         min_raw = get_setting(db, f"{prefix}.vis_min", config_defaults[f"{prefix}.vis_min"])

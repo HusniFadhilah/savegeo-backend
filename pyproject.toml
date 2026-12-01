@@ -193,14 +193,17 @@ exclude = [
     "alembic/",
     "scripts/",
     "tests/",
-    "app/agentic/",
     "app/api/routes/",
-    "app/inference/",
     "app/providers/",
     "app/registries/",
-    "app/reporting/",
-    "app/services/",
 ]
+
+# The Earth Engine client builds most of its classes (ee.Reducer, ee.Image, ...)
+# at initialization time, so static analysis cannot see them. Treat the package
+# as untyped instead of silencing individual lines.
+[[tool.mypy.overrides]]
+module = ["ee", "ee.*"]
+follow_imports = "skip"
 
 [tool.bandit]
 exclude_dirs = [

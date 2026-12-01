@@ -14,6 +14,7 @@ from app.services.imagery_resolution import native_median
 
 import logging
 from datetime import UTC, date, datetime, timedelta
+from typing import cast
 from defusedxml import ElementTree as ET
 
 import ee
@@ -254,7 +255,7 @@ def start_fire_sam_job(data: dict) -> dict:
 
     max_cloud_cover = max(0, min(int(data.get("max_cloud_cover", 60)), 100))
     bbox = imagery_service._aoi_payload_to_bbox(data["aoi"])
-    items = stac_provider.search_sentinel2_items(tuple(bbox), start_date, end_date, max_cloud_cover)
+    items = stac_provider.search_sentinel2_items(cast(tuple[float, float, float, float], tuple(bbox)), start_date, end_date, max_cloud_cover)
     if not items:
         raise AnalysisError("Scene Sentinel-2 STAC untuk segmentasi SAM tidak ditemukan", 404)
 

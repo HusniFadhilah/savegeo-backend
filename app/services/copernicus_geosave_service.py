@@ -276,6 +276,17 @@ def _get_item(provider_key: str, scene_id: str):
     return items[0]
 
 
+def _render_png(data: np.ndarray, mask: np.ndarray | None) -> bytes:
+    """Render an RGB stack as PNG; pixels where ``mask`` is 0 become transparent."""
+    if mask is None:
+        masked = np.ma.array(data)
+    else:
+        masked = np.ma.array(data, mask=np.broadcast_to(mask == 0, data.shape))
+    rendered = ImageData(masked)
+    rendered.rescale(in_range=_S2_VIS_RANGE)
+    return rendered.render(img_format="PNG")
+
+
 def render_tile(provider_key: str, scene_id: str, z: int, x: int, y: int) -> bytes | None:
     item = _get_item(provider_key, scene_id)
     arrays: list[np.ndarray] = []
@@ -307,7 +318,4 @@ def render_tile(provider_key: str, scene_id: str, z: int, x: int, y: int) -> byt
         logger.exception("CDSE tile render failed")
         raise CopernicusAnalysisError(f"Gagal merender tile Copernicus CDSE: {e}", 502)
 
-    data = np.stack(arrays)
-    rendered = ImageData(data, mask=mask)
-    rendered.rescale(in_range=_S2_VIS_RANGE)
-    return rendered.render(img_format="PNG")
+    return _render_png(np.stack(arrays), mask)

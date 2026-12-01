@@ -5,6 +5,7 @@ import datetime as dt
 import hashlib
 import json
 import uuid
+from typing import Any, cast
 
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
@@ -18,14 +19,16 @@ from app.schemas.dmrv import MonitoringPeriodCreate, MonitoringPeriodOut, Monito
 from app.services.dmrv.audit import record_audit
 from app.services.dmrv.authz import Principal, authorize
 from app.services.dmrv.errors import DmrvError
+from app.core.typing_helpers import rows_affected
+from app.services.dmrv.lookup import require_row
 
 
 def _period_out(db: Session, row: DmrvMonitoringPeriod) -> MonitoringPeriodOut:
-    boundary = db.get(BoundaryVersion, row.boundary_version_id)
+    boundary = require_row(db.get(BoundaryVersion, row.boundary_version_id), "Versi batas")
     return MonitoringPeriodOut(
         id=row.id, project_id=row.project_id, boundary_version=boundary.version,
         boundary_checksum=boundary.checksum, name=row.name, start_date=row.start_date,
-        end_date=row.end_date, status=row.status, revision=row.revision,
+        end_date=row.end_date, status=cast(Any, row.status), revision=row.revision,
         created_at=row.created_at, updated_at=row.updated_at,
     )
 
@@ -184,11 +187,11 @@ def update_period(
             DmrvMonitoringPeriod.project_id == project_id,
             DmrvMonitoringPeriod.revision == if_match_revision,
         ).values(**values))
-        if result.rowcount != 1:
+        if rows_affected(result) != 1:
             raise DmrvError(412, "revision_mismatch", "Periode monitoring berubah sejak dimuat; muat ulang.")
         db.flush()
         db.expire_all()
-        updated = db.get(DmrvMonitoringPeriod, period_id)
+        updated = require_row(db.get(DmrvMonitoringPeriod, period_id), "Periode monitoring")
         out = _period_out(db, updated)
         record_audit(
             db, principal=principal, action="monitoring_period.update", resource_type="monitoring_period",

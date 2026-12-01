@@ -14,7 +14,7 @@ import json
 import math
 from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 from app.registries.disaster_model_registry import get_model, list_models
 
@@ -295,7 +295,7 @@ def validate_persisted_result(
         pre = disaster_repo.get_imagery(db, pre_id) if isinstance(pre_id, int) else None
         post = disaster_repo.get_imagery(db, post_id) if isinstance(post_id, int) else None
     else:
-        aoi, pre, post = current_inputs
+        aoi, pre, post = cast(Any, current_inputs)
     inputs = check_inputs(model["model_id"], event, aoi, pre, post)
     if not inputs.allowed:
         return inputs
@@ -409,9 +409,12 @@ def readiness_matrix(db, event: object) -> dict[str, dict[str, Any]]:
             reasons.extend(check.reasons)
     metadata_ready = bool(getattr(event, "name", None) and getattr(event, "disaster_type", None))
     source_ready = bool(getattr(event, "source", None) or getattr(event, "source_ids", None))
+    def has_statistics(run_id: int) -> bool:
+        stored = disaster_repo.get_result_for_run(db, run_id)
+        return bool(stored and stored.statistics)
+
     result_ready = any(
-        disaster_repo.get_result_for_run(db, run.id)
-        and disaster_repo.get_result_for_run(db, run.id).statistics
+        has_statistics(run.id)
         for run in runs
         if run.status in {"completed", "review_required", "published"}
     )

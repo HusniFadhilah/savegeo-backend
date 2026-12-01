@@ -33,6 +33,7 @@ from app.services.dmrv.authz import Principal, authorize
 from app.services.dmrv.errors import DmrvError
 from app.services import workspace_usage
 from app.services.analysis_preflight import preflight as run_analysis_preflight
+from app.services.dmrv.lookup import require_row
 
 
 def digest(value: dict) -> str:
@@ -284,7 +285,7 @@ def _submit(db: Session, viewer, project_id: str, request: ProjectAnalysisCreate
     ensure_job_feature_access(viewer, request.kind, db, request.parameters.model_dump())
     if not key or len(key) > 64:
         raise DmrvError(400, "idempotency_key_required", "Idempotency-Key wajib diisi (maks. 64 karakter).")
-    project = db.get(DmrvProject, project_id)
+    project = require_row(db.get(DmrvProject, project_id), "Proyek")
     if not project.organization_id:
         raise DmrvError(409, "workspace_required", "Buat proyek dalam organisasi untuk analisis dengan pencatatan kuota.")
     # One organization lock serializes quota and duplicate-key submissions.

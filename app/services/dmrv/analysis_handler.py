@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import json
 import uuid
+from typing import cast
 
 import requests
 from fastapi import HTTPException
 from sqlalchemy import select
 
+from app.core import observability
 from app.core.viewer_features import ensure_job_feature_access
 from app.db.models.admin_user import AdminUser
 from app.db.models.dmrv_job import DmrvJob, DmrvSnapshot
@@ -18,6 +20,7 @@ from app.services.dmrv.errors import DmrvError
 from app.services.dmrv.job_handlers import JobContext, JobFailed, RetryableJobError
 from app.services.workspace_analysis import digest
 from app.services.analysis_requirements import requires_earth_engine
+from app.core.typing_helpers import as_mapping, as_mapping_or_none
 
 
 def validate(payload: dict) -> dict:
@@ -60,6 +63,7 @@ def _execute_with_credential_failover(ctx: JobContext, kind: str, parameters: di
                     or credential_id is None or credential_id in tried_ids):
                 raise
             tried_ids.add(credential_id)
+            observability.record_fallback("earth_engine", "credential_failover")
             ctx.checkpoint()
             if not gee_service.initialize_ee(ctx.control, exclude_credential_ids=tried_ids):
                 if gee_service.last_initialization_was_rate_limited():
@@ -70,17 +74,21 @@ def _execute_with_credential_failover(ctx: JobContext, kind: str, parameters: di
                 raise
 
 
+def _load_account(ctx: JobContext, account_class: type[User] | type[AdminUser]) -> User | AdminUser | None:
+    return cast("User | AdminUser | None", ctx.db.get(account_class, ctx.principal.id))
+
+
 def _carbon_mrv_status(context: dict, outputs: dict) -> dict:
-    provenance = context.get("carbon_provenance") if isinstance(context.get("carbon_provenance"), dict) else {}
-    method = provenance.get("methodology") if isinstance(provenance.get("methodology"), dict) else {}
-    sampling = provenance.get("sampling_plan") if isinstance(provenance.get("sampling_plan"), dict) else {}
-    field = provenance.get("field_evidence") if isinstance(provenance.get("field_evidence"), dict) else {}
-    estimate = outputs.get("carbon_estimated") if isinstance(outputs.get("carbon_estimated"), dict) else {}
-    reference = outputs.get("carbon_reference") if isinstance(outputs.get("carbon_reference"), dict) else {}
-    model = outputs.get("model_info") if isinstance(outputs.get("model_info"), dict) else {}
-    quality = outputs.get("data_quality") if isinstance(outputs.get("data_quality"), dict) else {}
-    calibration = model.get("calibration") if isinstance(model.get("calibration"), dict) else None
-    calibration_pin = provenance.get("calibration") if isinstance(provenance.get("calibration"), dict) else None
+    provenance = as_mapping(context.get("carbon_provenance"))
+    method = as_mapping(provenance.get("methodology"))
+    sampling = as_mapping(provenance.get("sampling_plan"))
+    field = as_mapping(provenance.get("field_evidence"))
+    estimate = as_mapping(outputs.get("carbon_estimated"))
+    reference = as_mapping(outputs.get("carbon_reference"))
+    model = as_mapping(outputs.get("model_info"))
+    quality = as_mapping(outputs.get("data_quality"))
+    calibration = as_mapping_or_none(model.get("calibration"))
+    calibration_pin = as_mapping_or_none(provenance.get("calibration"))
     calibration_status = calibration.get("status") if calibration else ("not_applied" if calibration_pin else "not_requested")
     field_count = int(field.get("survey_record_rows") or 0) + int(field.get("field_capture_rows") or 0)
     source_year = model.get("analysis_year") or (context.get("parameters") or {}).get("year")
@@ -147,10 +155,13 @@ def run(ctx: JobContext) -> dict:
     if run_record is None or digest(run_record.context) != run_record.context_hash or ctx.payload != {"context": run_record.context}:
         raise JobFailed("context_mismatch", "Konteks pekerjaan tidak cocok dengan catatan server.")
     context = run_record.context
-    kind = ctx.db.get(DmrvJob, ctx.job_id).kind.removeprefix("analysis.")
+    job_row = ctx.db.get(DmrvJob, ctx.job_id)
+    if job_row is None:
+        raise JobFailed("job_missing", "Catatan pekerjaan tidak ditemukan di server.")
+    kind = job_row.kind.removeprefix("analysis.")
     parameters = context["parameters"]
-    account_class = User if ctx.principal.type == "user" else AdminUser
-    account = ctx.db.get(account_class, ctx.principal.id)
+    account_class: type[User] | type[AdminUser] = User if ctx.principal.type == "user" else AdminUser
+    account = _load_account(ctx, account_class)
     try:
         if account is None or not account.is_active:
             raise JobFailed("account_inactive", "Akun pembuat pekerjaan tidak aktif.")
@@ -181,10 +192,10 @@ def run(ctx: JobContext) -> dict:
     except requests.RequestException:
         raise RetryableJobError("provider_connection", "Koneksi penyedia data terputus; pekerjaan akan dicoba ulang.") from None
     if kind == "carbon":
-        provenance = context.get("carbon_provenance") if isinstance(context.get("carbon_provenance"), dict) else {}
-        calibration_pin = provenance.get("calibration") if isinstance(provenance.get("calibration"), dict) else None
-        result_model = result.get("model_info") if isinstance(result, dict) and isinstance(result.get("model_info"), dict) else {}
-        calibration_result = result_model.get("calibration") if isinstance(result_model.get("calibration"), dict) else {}
+        provenance = as_mapping(context.get("carbon_provenance"))
+        calibration_pin = as_mapping_or_none(provenance.get("calibration"))
+        result_model = as_mapping(result.get("model_info")) if isinstance(result, dict) else {}
+        calibration_result = as_mapping(result_model.get("calibration"))
         if calibration_pin and calibration_result.get("status") == "applied":
             expected_identity = (
                 calibration_pin.get("model_id"),
@@ -208,7 +219,7 @@ def run(ctx: JobContext) -> dict:
     ctx.db.expire_all()
     try:
         authorize(ctx.db, ctx.project_id, ctx.principal, "analysis.run")
-        account = ctx.db.get(account_class, ctx.principal.id)
+        account = _load_account(ctx, account_class)
         if account is None or not account.is_active:
             raise JobFailed("account_inactive", "Akun pembuat pekerjaan tidak aktif.")
         ensure_job_feature_access(account, kind, ctx.db, parameters)

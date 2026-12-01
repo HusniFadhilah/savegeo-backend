@@ -27,9 +27,9 @@ try:  # torch is an optional backend extra, not needed for API startup.
     from torch import nn
     from torch.nn import functional as F
 except ImportError:  # pragma: no cover - exercised in minimal backend installs
-    torch = None
-    nn = None
-    F = None
+    torch = None  # type: ignore[assignment]
+    nn = None  # type: ignore[assignment]
+    F = None  # type: ignore[assignment]
 
 try:
     from app.registries.landcover_dataset_registry import LAND_COVER_LEGENDS
@@ -190,7 +190,7 @@ else:  # pragma: no cover - run when optional torch dependency is absent
             _require_torch()
 
 
-def channel_order(mode: Literal["optical_only", "radar_only", "optical_radar"], optical_sensor: str = "sentinel2") -> tuple[str, ...]:
+def channel_order(mode: str, optical_sensor: str = "sentinel2") -> tuple[str, ...]:
     if mode not in SENSOR_MODES:
         raise ValueError(f"Unsupported sensor mode: {mode}")
     optical_bands = OPTICAL_BANDS.get(optical_sensor)

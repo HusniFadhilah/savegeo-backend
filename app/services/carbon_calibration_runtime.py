@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.db.models.carbon_calibration import CarbonCalibrationDataset, CarbonCalibrationModel, CarbonCalibrationRun
 from app.services.calibration_review import manifest
 from app.services.carbon_calibration_service import sha256_file
+from app.core.typing_helpers import as_mapping
 
 
 def _not_applied(result: dict[str, Any], reason: str, model_id: Any = None) -> dict[str, Any]:
@@ -41,9 +42,9 @@ def _geometry(value: Any):
 
 
 def _source_sensors(result: dict[str, Any]) -> set[str]:
-    quality = result.get("data_quality") if isinstance(result.get("data_quality"), dict) else {}
+    quality = as_mapping(result.get("data_quality"))
     source_rows = quality.get("source_provenance") or result.get("source_provenance") or []
-    values = []
+    values: list[str] = []
     for row in source_rows if isinstance(source_rows, list) else []:
         if isinstance(row, dict):
             values.extend(str(row.get(key) or "").lower() for key in ("provider", "collection_id", "sensor"))
@@ -149,7 +150,7 @@ def resolve_calibration_for_raster(
         return refused("calibration_coefficients_or_clip_rule_missing")
     if not math.isfinite(intercept) or not math.isfinite(slope) or slope < 0 or not math.isfinite(clip_min) or clip_min < 0:
         return refused("calibration_coefficients_invalid")
-    validation = artifact.get("validation") if isinstance(artifact.get("validation"), dict) else {}
+    validation = as_mapping(artifact.get("validation"))
     info = {
         "status": "applied",
         "application_mode": "pixel_level_raster",
@@ -180,7 +181,7 @@ def apply_selected_calibration(
     expression. Such results are intentionally marked ``not_applied`` so summary
     statistics cannot diverge from the displayed raster.
     """
-    existing_model_info = result.get("model_info") if isinstance(result.get("model_info"), dict) else {}
+    existing_model_info = as_mapping(result.get("model_info"))
     existing_calibration = existing_model_info.get("calibration")
     if isinstance(existing_calibration, dict) and existing_calibration.get("status") == "applied":
         return result
@@ -213,9 +214,9 @@ def apply_selected_calibration(
     except (OSError, ValueError, json.JSONDecodeError):
         return _not_applied(result, "calibration_artifact_unreadable", model_id)
 
-    result_model = result.get("model_info") if isinstance(result.get("model_info"), dict) else {}
-    estimated = result.get("carbon_estimated") if isinstance(result.get("carbon_estimated"), dict) else {}
-    reference = result.get("carbon_reference") if isinstance(result.get("carbon_reference"), dict) else {}
+    result_model = as_mapping(result.get("model_info"))
+    estimated = as_mapping(result.get("carbon_estimated"))
+    reference = as_mapping(result.get("carbon_reference"))
     actual_pool = result_model.get("target_pool") or estimated.get("target_pool") or reference.get("target_pool")
     if actual_pool != model.target_pool or artifact.get("target_pool") != model.target_pool:
         return _not_applied(result, "calibration_target_pool_mismatch", model_id)
