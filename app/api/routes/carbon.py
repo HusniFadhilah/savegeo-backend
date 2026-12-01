@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
@@ -520,6 +521,52 @@ def carbon_reference_tile(
         # A transparent PNG keeps Leaflet from retrying ocean/missing tiles.
         return Response(content=b"", status_code=204, media_type="image/png", headers={"Cache-Control": "public, max-age=3600"})
     return Response(content=content, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
+
+
+@router.get("/carbon/granite-tiles/{prediction_id}/{z}/{x}/{y}.png", dependencies=[Depends(get_current_app_viewer)])
+def granite_prediction_tile(
+    prediction_id: str,
+    z: int,
+    x: int,
+    y: int,
+    min: float | None = Query(default=None),
+    max: float | None = Query(default=None),
+    palette: str | None = Query(default=None),
+):
+    """Serve cached map tiles from the saved IBM Granite inference raster."""
+    from app.providers.local_raster_provider import record_carbon_tile_error, render_granite_prediction_tile
+
+    if (min is not None and not math.isfinite(min)) or (max is not None and not math.isfinite(max)):
+        raise HTTPException(status_code=400, detail="Rentang nilai peta tidak valid")
+    parsed_palette = None
+    if palette:
+        colors = [color.strip().lstrip("#") for color in palette.split(",")]
+        if not 2 <= len(colors) <= 12 or any(
+            len(color) != 6 or any(char not in "0123456789abcdefABCDEF" for char in color)
+            for color in colors
+        ):
+            raise HTTPException(status_code=400, detail="Palet warna tidak valid")
+        parsed_palette = colors
+    try:
+        content = render_granite_prediction_tile(
+            prediction_id, z, x, y, vis_min=min, vis_max=max, vis_palette=parsed_palette,
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Peta hasil IBM Granite tidak ditemukan") from exc
+    except Exception as exc:  # noqa: BLE001 - do not expose filesystem or raster internals
+        record_carbon_tile_error()
+        logger.warning("IBM Granite map tile failed id=%s z=%s x=%s y=%s: %s", prediction_id, z, x, y, type(exc).__name__)
+        raise HTTPException(status_code=503, detail="Tile peta IBM Granite sedang tidak tersedia") from exc
+    if content is None:
+        return Response(
+            content=b"", status_code=204, media_type="image/png",
+            headers={"Cache-Control": "private, max-age=3600"},
+        )
+    return Response(
+        content=content,
+        media_type="image/png",
+        headers={"Cache-Control": "private, max-age=86400, immutable"},
+    )
 
 
 @router.get("/carbon/chloris/reference-tiles/{z}/{x}/{y}.png", dependencies=[Depends(get_current_app_viewer)])

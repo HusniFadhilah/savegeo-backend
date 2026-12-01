@@ -1934,9 +1934,9 @@ def analyze_carbon_local(db: Session, data: dict) -> dict:
     exception: TerraTorch inference is local, but its HLS composite is fetched
     from Earth Engine. No model silently falls back to another provider.
 
-    Both paths keep the established carbon response envelope. Granite uses
-    inference_mode="ibm_granite_hls_stats" and currently returns statistics,
-    not a prediction tile layer.
+    Both paths keep the established carbon response envelope. Granite returns
+    its pixel-wise HLS inference as a persisted, on-demand tile layer alongside
+    the same carbon statistics.
     """
     if data.get("model_name") == GRANITE_BIOMASS_MODEL_NAME:
         from app.services.granite_biomass_service import analyze_granite_biomass

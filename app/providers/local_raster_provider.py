@@ -821,6 +821,99 @@ def render_carbon_reference_tile(
     return content
 
 
+def render_granite_prediction_tile(
+    prediction_id: str,
+    z: int,
+    x: int,
+    y: int,
+    vis_min: float | None = None,
+    vis_max: float | None = None,
+    vis_palette: list[str] | None = None,
+) -> bytes | None:
+    """Render and cache an XYZ tile from a persisted IBM Granite density raster."""
+    from io import BytesIO
+
+    from PIL import Image
+    import rasterio
+    from rasterio.enums import Resampling
+    from rasterio.transform import from_bounds
+    from rasterio.vrt import WarpedVRT
+
+    from app.services.granite_biomass_service import granite_prediction_path
+
+    tile_size = 256
+    if z < 0 or z > 22 or y < 0 or y >= 2**z:
+        return None
+    path = granite_prediction_path(prediction_id)
+    x = x % (2**z)
+    palette = vis_palette or ["440154", "414487", "2a788e", "22a884", "7ad151", "fde725"]
+    palette_key = ",".join(color.lstrip("#").lower() for color in palette)
+    lo = float(vis_min if vis_min is not None else 0)
+    hi = float(vis_max if vis_max is not None else 200)
+    if hi <= lo:
+        hi = lo + 1
+    cache_key = f"granite:{prediction_id}:{z}:{x}:{y}:{lo}:{hi}:{palette_key}"
+    _tile_stat("requests")
+    with _CARBON_TILE_CACHE_LOCK:
+        cached = _read_cached_carbon_tile(cache_key)
+    if cached is not None:
+        _tile_stat("cache_hits")
+        return cached
+    _tile_stat("cache_misses")
+
+    west, south, east, north = _xyz_bounds_wgs84(z, x, y)
+    earth_radius = 6_378_137.0
+    mercator_bounds = (
+        math.radians(west) * earth_radius,
+        math.log(math.tan(math.pi / 4 + math.radians(south) / 2)) * earth_radius,
+        math.radians(east) * earth_radius,
+        math.log(math.tan(math.pi / 4 + math.radians(north) / 2)) * earth_radius,
+    )
+    dst_transform = from_bounds(*mercator_bounds, tile_size, tile_size)
+    try:
+        with rasterio.open(path) as source:
+            with WarpedVRT(
+                source,
+                crs="EPSG:3857",
+                transform=dst_transform,
+                width=tile_size,
+                height=tile_size,
+                resampling=Resampling.bilinear,
+                src_nodata=source.nodata,
+                nodata=float("nan"),
+            ) as vrt:
+                values = vrt.read(1, out_dtype="float32")
+    except Exception:
+        logger.exception("IBM Granite raster tile render failed id=%s z=%s x=%s y=%s", prediction_id, z, x, y)
+        raise
+
+    valid = np.isfinite(values)
+    if not valid.any():
+        _tile_stat("empty")
+        return None
+    display_values = np.where(valid, values, lo)
+    normalized = np.clip((display_values - lo) / (hi - lo), 0, 1)
+    stops = np.asarray(
+        [[int(color.lstrip("#")[index:index + 2], 16) for index in (0, 2, 4)] for color in palette],
+        dtype=np.float32,
+    )
+    positions = normalized * (len(stops) - 1)
+    lower = np.floor(positions).astype(np.int32).clip(0, len(stops) - 1)
+    upper = np.ceil(positions).astype(np.int32).clip(0, len(stops) - 1)
+    weight = (positions - lower)[..., None]
+    rgb = stops[lower] * (1 - weight) + stops[upper] * weight
+    rgba = np.zeros((tile_size, tile_size, 4), dtype=np.uint8)
+    rgba[:, :, :3] = np.clip(rgb, 0, 255).astype(np.uint8)
+    rgba[:, :, 3] = np.where(valid, 230, 0).astype(np.uint8)
+    output = BytesIO()
+    Image.fromarray(rgba, mode="RGBA").save(output, format="PNG", optimize=True)
+    content = output.getvalue()
+    with _CARBON_TILE_CACHE_LOCK:
+        _write_cached_carbon_tile(cache_key, content)
+    _tile_stat("rendered")
+    return content
+
+
 if __name__ == "__main__":
     # Smoke test 1: GridSpec construction over a tiny bbox, sane shape/CRS.
     import sys

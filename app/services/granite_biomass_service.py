@@ -13,10 +13,12 @@ import json
 import logging
 import math
 import os
+import re
 import subprocess
 import sys
 import threading
 import time
+import uuid
 import zipfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -52,6 +54,8 @@ MAX_RASTER_PIXELS = 300_000
 MAX_DOWNLOAD_BYTES = 30 * 1024 * 1024
 MAX_MODEL_CHECKPOINT_BYTES = 400 * 1024 * 1024
 MAX_MODEL_CONFIG_BYTES = 128 * 1024
+GRANITE_PREDICTION_ID_RE = re.compile(r"^[a-f0-9]{32}$")
+GRANITE_DEFAULT_PALETTE = ["#440154", "#414487", "#2a788e", "#22a884", "#7ad151", "#fde725"]
 _MODEL_LOCK = threading.RLock()
 _ROOT = Path(__file__).resolve().parents[2]
 _WORKER = _ROOT / "scripts" / "granite_worker.py"
@@ -351,6 +355,81 @@ def _pixel_area_m2(source) -> float:
     return abs(area)
 
 
+def granite_prediction_path(prediction_id: str) -> Path:
+    """Resolve a persisted Granite raster using an opaque, traversal-safe ID."""
+    from app.core.config import get_settings
+
+    if not GRANITE_PREDICTION_ID_RE.fullmatch(prediction_id):
+        raise FileNotFoundError("Invalid Granite prediction id")
+    path = (
+        Path(get_settings().model_dir).expanduser().resolve()
+        / "granite_biomass_predictions"
+        / f"{prediction_id}.tif"
+    )
+    if not path.is_file():
+        raise FileNotFoundError("Granite prediction raster not found")
+    return path
+
+
+def _persist_carbon_raster(source_path: Path, agb: np.ndarray, valid: np.ndarray) -> str:
+    """Store one tiled, overview-enabled raster for fast on-demand map tiles."""
+    import rasterio
+    from rasterio.enums import Resampling
+
+    from app.core.config import get_settings
+
+    prediction_id = uuid.uuid4().hex
+    output_dir = Path(get_settings().model_dir).expanduser().resolve() / "granite_biomass_predictions"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    output_path = output_dir / f"{prediction_id}.tif"
+    partial_path = output_dir / f".{prediction_id}.partial.tif"
+    nodata = -9999.0
+    try:
+        with rasterio.open(source_path) as source:
+            profile = {
+                "driver": "GTiff",
+                "width": source.width,
+                "height": source.height,
+                "count": 1,
+                "dtype": "float32",
+                "crs": source.crs,
+                "transform": source.transform,
+                "nodata": nodata,
+                "tiled": True,
+                "blockxsize": 256,
+                "blockysize": 256,
+                "compress": "deflate",
+                "predictor": 3,
+                "BIGTIFF": "IF_SAFER",
+            }
+            density = np.full((source.height, source.width), nodata, dtype=np.float32)
+            density[valid] = np.maximum(agb[valid], 0.0) * CARBON_FRACTION
+            with rasterio.open(partial_path, "w", **profile) as output:
+                output.write(density, 1)
+                output.update_tags(
+                    AREA_OR_POINT="Area",
+                    model=MODEL_NAME,
+                    pool="aboveground_biomass_carbon",
+                    unit="Mg C/ha",
+                    carbon_fraction=str(CARBON_FRACTION),
+                )
+                factors = []
+                factor = 2
+                while factor <= max(source.width, source.height):
+                    factors.append(factor)
+                    factor *= 2
+                if factors:
+                    output.build_overviews(factors, Resampling.average)
+                    output.update_tags(ns="rio_overview", resampling="average")
+        os.replace(partial_path, output_path)
+    except Exception as exc:  # noqa: BLE001 - tile assets must not be silently omitted
+        partial_path.unlink(missing_ok=True)
+        output_path.unlink(missing_ok=True)
+        logger.exception("Could not persist IBM Granite carbon prediction raster")
+        raise AnalysisError("Peta hasil IBM Granite tidak dapat disimpan untuk ditampilkan.", 503) from exc
+    return prediction_id
+
+
 def analyze_granite_biomass(db: Session, data: dict[str, Any]) -> dict[str, Any]:
     if "aoi" not in data:
         raise AnalysisError("Missing required field: aoi", 400)
@@ -365,6 +444,27 @@ def analyze_granite_biomass(db: Session, data: dict[str, Any]) -> dict[str, Any]
         raise AnalysisError("Model IBM Granite dibatasi untuk AOI hingga 250 km² per analisis.", 413)
 
     year, start_month, end_month, start_date, end_date = _analysis_period(data)
+    vis_min = float(data.get("vis_min", 0))
+    vis_max = float(data.get("vis_max", 200))
+    if not math.isfinite(vis_min) or not math.isfinite(vis_max):
+        raise AnalysisError("Rentang warna peta harus berupa angka yang valid.", 400)
+    requested_palette = data.get("vis_palette")
+    vis_palette = (
+        list(requested_palette)
+        if isinstance(requested_palette, list) and requested_palette
+        else list(GRANITE_DEFAULT_PALETTE)
+    )
+    if not 2 <= len(vis_palette) <= 12 or any(
+        not isinstance(color, str)
+        or len(color.strip().lstrip("#")) != 6
+        or any(char not in "0123456789abcdefABCDEF" for char in color.strip().lstrip("#"))
+        for color in vis_palette
+    ):
+        raise AnalysisError("Palet warna peta tidak valid.", 400)
+    vis_palette = [f"#{color.strip().lstrip('#')}" for color in vis_palette]
+    if vis_max <= vis_min:
+        vis_max = vis_min + 1
+
     paths = granite_biomass_paths()
     if paths is None:
         # Fail before making Earth Engine collection/export requests. A partial
@@ -430,13 +530,17 @@ def analyze_granite_biomass(db: Session, data: dict[str, Any]) -> dict[str, Any]
         max_carbon = float(np.max(carbon))
         valid_pixels = int(carbon.size)
         valid_area_ha = valid_pixels * pixel_area_m2 / 10_000
+        prediction_id = _persist_carbon_raster(raster_path, agb, valid)
 
     analysis_defaults = config_service.get_analysis_defaults(db)
     co2_factor = float(analysis_defaults["carbon_co2_factor"])
     total_carbon_tons = mean_carbon * valid_area_ha
-    vis_min = float(data.get("vis_min", 0))
-    vis_max = float(data.get("vis_max", 200))
-    vis_palette = data.get("vis_palette", ["#ffffcc", "#c2e699", "#78c679", "#238443"])
+    from urllib.parse import urlencode
+
+    tile_query = urlencode({"min": vis_min, "max": vis_max, "palette": ",".join(vis_palette)})
+    tile_url = (
+        f"/api/carbon/granite-tiles/{prediction_id}/{{z}}/{{x}}/{{y}}.png?{tile_query}"
+    )
     model_meta = {
         "provider": "ibm_granite_hls",
         "target_dataset_key": TARGET_DATASET,
@@ -448,7 +552,7 @@ def analyze_granite_biomass(db: Session, data: dict[str, Any]) -> dict[str, Any]
     }
     return {
         "carbon_estimated": {
-            "tile_url": None,
+            "tile_url": tile_url,
             "statistics": {
                 "mean": round(mean_carbon, 2),
                 "std_dev": round(std_carbon, 2),
@@ -459,7 +563,7 @@ def analyze_granite_biomass(db: Session, data: dict[str, Any]) -> dict[str, Any]
             "unit": "Mg C/ha",
             "target_pool": "aboveground_biomass_carbon",
             "vis_params": {"min": vis_min, "max": vis_max, "palette": vis_palette},
-            "inference_mode": "ibm_granite_hls_stats",
+            "inference_mode": "ibm_granite_hls_pixel_map",
         },
         "carbon_reference": {
             "tile_url": None,
@@ -486,6 +590,7 @@ def analyze_granite_biomass(db: Session, data: dict[str, Any]) -> dict[str, Any]
             "analysis_year": year,
             "inference_date_range": f"{start_date} to {end_date}",
             "scale": MODEL_SCALE_M,
+            "map_resolution_m": MODEL_SCALE_M,
             "images_used": images_used,
             "co2_conversion_factor": co2_factor,
             "gee_deployable": False,
@@ -496,7 +601,8 @@ def analyze_granite_biomass(db: Session, data: dict[str, Any]) -> dict[str, Any]
             "accuracy_status": "global_zero_shot; local_field_validation_required",
             "caveat_note": (
                 "Estimasi eksperimental dari AGB global IBM Granite; dikonversi ke karbon dengan faktor 0,47. "
-                "Belum divalidasi terhadap pengukuran lapangan Indonesia. Hasil statistik saja; peta prediksi per piksel belum disajikan."
+                "Belum divalidasi terhadap pengukuran lapangan Indonesia. Peta menampilkan prediksi per piksel "
+                "pada grid HLS 30 m."
             ),
             "validation_note": (
                 "Estimasi eksperimental zero-shot dari model global IBM Granite. Hasil ini belum divalidasi "

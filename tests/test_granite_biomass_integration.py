@@ -97,12 +97,78 @@ def test_active_model_compatibility_uses_registered_carbon_models(monkeypatch):
 
 
 def test_granite_uses_its_dedicated_carbon_local_pipeline(monkeypatch):
-    expected = {"inference_mode": "ibm_granite_hls_stats"}
+    expected = {"inference_mode": "ibm_granite_hls_pixel_map"}
     monkeypatch.setattr(granite_biomass_service, "analyze_granite_biomass", lambda _db, _data: expected)
     result = carbon_service.analyze_carbon_local(
         EmptyDB(), {"model_name": registry.MODEL_NAME, "aoi": {}}
     )
     assert result is expected
+
+
+def test_granite_prediction_raster_serves_cached_density_tiles(tmp_path, monkeypatch):
+    from io import BytesIO
+
+    import numpy as np
+    import rasterio
+    from PIL import Image
+    from rasterio.transform import from_bounds
+
+    from app.core.config import Settings
+    from app.providers.local_raster_provider import render_granite_prediction_tile
+
+    settings = Settings(
+        model_dir=str(tmp_path / "saved-models"),
+        carbon_tile_cache_dir=str(tmp_path / "tile-cache"),
+    )
+    monkeypatch.setattr("app.core.config.get_settings", lambda: settings)
+    source_path = tmp_path / "granite-source.tif"
+    agb = np.linspace(0, 100, 64 * 64, dtype=np.float32).reshape((64, 64))
+    valid = np.ones((64, 64), dtype=bool)
+    with rasterio.open(
+        source_path,
+        "w",
+        driver="GTiff",
+        width=64,
+        height=64,
+        count=1,
+        dtype="float32",
+        crs="EPSG:4326",
+        transform=from_bounds(110, -8, 112, -6, 64, 64),
+    ) as source:
+        source.write(np.ones((64, 64), dtype=np.float32), 1)
+
+    prediction_id = granite_biomass_service._persist_carbon_raster(source_path, agb, valid)
+    saved_path = granite_biomass_service.granite_prediction_path(prediction_id)
+    with rasterio.open(saved_path) as saved:
+        density = saved.read(1, masked=True)
+        assert saved.count == 1
+        assert saved.res == pytest.approx((0.03125, 0.03125))
+        assert float(density.min()) == pytest.approx(0)
+        assert float(density.max()) == pytest.approx(47)
+        assert saved.overviews(1)
+
+    tile = render_granite_prediction_tile(
+        prediction_id,
+        z=7,
+        x=103,
+        y=66,
+        vis_min=0,
+        vis_max=47,
+        vis_palette=["440154", "fde725"],
+    )
+    assert tile and tile.startswith(b"\x89PNG\r\n\x1a\n")
+    with Image.open(BytesIO(tile)) as image:
+        assert image.mode == "RGBA"
+        assert image.getchannel("A").getextrema()[1] > 0
+    assert render_granite_prediction_tile(
+        prediction_id,
+        z=7,
+        x=103,
+        y=66,
+        vis_min=0,
+        vis_max=47,
+        vis_palette=["440154", "fde725"],
+    ) == tile
 
 
 def test_granite_period_and_prediction_output_validation():
