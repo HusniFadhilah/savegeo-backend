@@ -22,5 +22,5 @@ def setup_cors(app: FastAPI, settings: Settings) -> None:
             "If-None-Match",
             "X-Request-ID",
         ],
-        expose_headers=["ETag", "Last-Modified", "X-Request-ID"],
+        expose_headers=["ETag", "Last-Modified", "X-Request-ID", "X-Total-Count", "X-Next-Offset"],
     )

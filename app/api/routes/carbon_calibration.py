@@ -12,7 +12,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
+from app.core.pagination import PageWindow, page_window, paginate_query
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -693,15 +694,11 @@ def create_dataset(
 
 
 @router.get("/datasets", dependencies=[Depends(require_permission("calibration.read"))])
-def list_datasets(db: Session = Depends(get_db)):
-    return {
-        "datasets": [
-            item.to_dict()
-            for item in db.query(CarbonCalibrationDataset)
-            .order_by(CarbonCalibrationDataset.created_at.desc())
-            .all()
-        ]
-    }
+def list_datasets(response: Response, window: PageWindow = Depends(page_window), db: Session = Depends(get_db)):
+    query = db.query(CarbonCalibrationDataset).order_by(
+        CarbonCalibrationDataset.created_at.desc(), CarbonCalibrationDataset.id.desc()
+    )
+    return {"datasets": [item.to_dict() for item in paginate_query(query, window, response)]}
 
 
 @router.post(
@@ -1195,12 +1192,16 @@ public_router = APIRouter(
 
 @public_router.get("/calibration-models")
 def list_public_calibration_models(
+    response: Response,
+    window: PageWindow = Depends(page_window),
     aoi: str | None = None, _viewer=Depends(get_current_app_viewer), db: Session = Depends(get_db)
 ):
-    models = (
+    models = paginate_query(
         db.query(CarbonCalibrationModel)
         .filter(CarbonCalibrationModel.is_active.is_(True), CarbonCalibrationModel.status == "active_local")
-        .all()
+        .order_by(CarbonCalibrationModel.id),
+        window,
+        response,
     )
     public_models = []
     for model in models:

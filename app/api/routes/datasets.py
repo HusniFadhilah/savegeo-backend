@@ -1,7 +1,8 @@
 """Dataset discovery endpoints: /api/landcover/datasets, /api/datasets, /api/carbon/datasets."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
+from app.core.pagination import PageWindow, page_window, paginate_list
 from sqlalchemy.orm import Session
 
 from app.core.security import get_current_app_viewer
@@ -37,6 +38,8 @@ def list_landcover_datasets():
 
 @router.get("/datasets")
 def list_datasets(
+    response: Response,
+    window: PageWindow = Depends(page_window),
     module: str | None = None,
     provider: str | None = None,
     include_unavailable: bool = False,
@@ -55,14 +58,17 @@ def list_datasets(
         datasets = get_dataset_list(module="landcover", provider=provider, include_advanced=include_advanced)
         if not include_unavailable:
             datasets = [entry for entry in datasets if entry.get("available", True)]
-    return {"datasets": datasets, "count": len(datasets)}
+    total = len(datasets)
+    return {"datasets": paginate_list(datasets, window, response), "count": total}
 
 
 @router.get("/carbon/datasets", dependencies=[Depends(require_feature("app.feature.carbon_stock"))])
 def list_carbon_datasets(
+    response: Response,
+    window: PageWindow = Depends(page_window),
     provider: str | None = None,
     include_unavailable: bool = False,
     db: Session = Depends(get_db),
 ):
     datasets = get_carbon_dataset_list(db, provider=provider, require_model=not include_unavailable)
-    return {"datasets": datasets, "count": len(datasets)}
+    return {"datasets": paginate_list(datasets, window, response), "count": len(datasets)}

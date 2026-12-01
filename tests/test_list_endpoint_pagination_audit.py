@@ -15,29 +15,20 @@ from app.main import app
 
 PAGING_PARAMS = {"limit", "page", "offset", "page_size", "per_page", "length", "start", "cursor"}
 
-VOLUME_PRONE = {
-    "/api/organizations",
-    "/api/dmrv/projects",
-    "/api/admin/users",
-    "/api/admin/gee/credentials",
-    "/api/admin/models",
-    "/api/admin/roles",
-    "/api/admin/satellite-providers",
-    "/api/admin/imagery-providers",
-    "/api/admin/auth/mfa/events",
-    "/api/admin/carbon-calibration/datasets",
-    "/api/admin/landcover-models",
-    "/api/carbon/calibration-models",
-    "/api/carbon/green-rankings/history",
-    "/api/disasters",
-    "/api/disasters/wildfires/events",
-    "/api/map-layers",
-    "/api/datasets",
-    "/api/carbon/datasets",
-    "/api/landcover/datasets",
-}
+# Endpoints whose size grows with stored data. Empty on purpose: every such list
+# is paginated (``limit``/``offset``, see app/core/pagination.py). Keep it empty;
+# a new unpaginated collection endpoint must be paginated or classified below.
+VOLUME_PRONE: set[str] = set()
 
 STATIC_OR_BOUNDED = {
+    "/api/admin/metrics",  # one Prometheus document with a bounded label set
+    "/api/admin/auth/mfa/events",  # newest 20 audit rows of the signed-in admin only
+    "/api/admin/satellite-providers",  # static provider registry plus overrides
+    "/api/admin/imagery-providers",  # static imagery provider catalog
+    "/api/admin/landcover-models",  # fixed land-cover model keys
+    "/api/carbon/green-rankings/history",  # top ten per period and cohort
+    "/api/map-layers",  # static map layer registry
+    "/api/landcover/datasets",  # fixed land-cover dataset options
     "/",
     "/api/live",
     "/api/ready",
@@ -131,3 +122,21 @@ def test_volume_prone_debt_only_contains_endpoints_that_still_lack_paging():
     # When a listed endpoint gains a paging parameter, remove it from VOLUME_PRONE.
     stale = VOLUME_PRONE - _unpaginated_collection_paths()
     assert stale == set(), f"already paginated, remove from VOLUME_PRONE: {sorted(stale)}"
+
+
+PAGINATED = {
+    "/api/organizations", "/api/dmrv/projects", "/api/admin/users", "/api/admin/gee/credentials",
+    "/api/admin/models", "/api/admin/roles", "/api/admin/carbon-calibration/datasets",
+    "/api/carbon/calibration-models", "/api/disasters", "/api/disasters/wildfires/events",
+    "/api/datasets", "/api/carbon/datasets",
+}
+
+
+def test_growing_lists_expose_bounded_limit_and_offset():
+    paths = app.openapi()["paths"]
+    for path in sorted(PAGINATED):
+        parameters = {p["name"]: p for p in paths[path]["get"]["parameters"]}
+        assert {"limit", "offset"} <= set(parameters), path
+        limit = parameters["limit"]["schema"]
+        assert limit["maximum"] == 1000 and limit["default"] == 500, path
+        assert parameters["offset"]["schema"]["minimum"] == 0, path

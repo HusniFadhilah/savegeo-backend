@@ -4,7 +4,10 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 from starlette.requests import Request
 
+from fastapi import Response
+
 from app.api.routes import admin
+from app.core.pagination import PageWindow
 
 
 def test_legacy_model_catalog_uses_bound_filters_and_allowlisted_columns():
@@ -24,7 +27,8 @@ def test_legacy_model_catalog_uses_bound_filters_and_allowlisted_columns():
     try:
         with factory() as db:
             result = admin.admin_models_list(
-                request, model_type="carbon' OR 1=1 --", admin=SimpleNamespace(id=1), db=db,
+                request, Response(), PageWindow(), model_type="carbon' OR 1=1 --",
+                admin=SimpleNamespace(id=1), db=db,
             )
         assert result == {"models": []}
     finally:
