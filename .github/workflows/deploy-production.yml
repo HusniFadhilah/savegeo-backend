@@ -247,6 +247,7 @@ jobs:
           rsync -az --delete \
             --exclude '.git/' \
             --exclude '.env' \
+            --exclude '.env.smtp' \
             --exclude '.env.backup' \
             --exclude 'var/' \
             --exclude '__pycache__/' \
@@ -263,6 +264,25 @@ jobs:
             cd "$BACKEND_REMOTE_DIR"
             test -s .env
             umask 077
+            # Preserve SMTP credentials from the server environment. The
+            # separate file is excluded from rsync so source sync cannot erase it.
+            if [ ! -s .env.smtp ]; then
+              smtp_tmp="$(mktemp .env.smtp.XXXXXX)"
+              grep -E '^MAIL_[A-Z0-9_]+=' .env > "$smtp_tmp" || true
+              if ! grep -q '^MAIL_PASSWORD=.' "$smtp_tmp"; then
+                rm -f "$smtp_tmp"
+                echo "SMTP password is missing from .env.smtp and .env; refusing deployment." >&2
+                exit 1
+              fi
+              mv "$smtp_tmp" .env.smtp
+            fi
+            chmod 600 .env.smtp
+            for mail_key in MAIL_HOST MAIL_USERNAME MAIL_PASSWORD; do
+              if ! grep -q "^${mail_key}=." .env.smtp; then
+                echo "${mail_key} is missing from .env.smtp; refusing deployment." >&2
+                exit 1
+              fi
+            done
             python3 scripts/prepare_runtime_database.py --directory "$BACKEND_REMOTE_DIR"
             mkdir -p var/exports var/uploads var/saved_models var/disaster_rasters var/samgeo var/gee-credentials
             test -e var/deployment-metadata.json || printf '{}\n' > var/deployment-metadata.json
