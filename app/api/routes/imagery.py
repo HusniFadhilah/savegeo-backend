@@ -13,7 +13,8 @@ from pathlib import Path
 from uuid import uuid4
 
 import ee
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from starlette.datastructures import UploadFile as StarletteUploadFile
 from fastapi.responses import RedirectResponse, StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
@@ -55,7 +56,8 @@ async def imagery_samgeo_start(request: Request, viewer=Depends(get_current_app_
             if not isinstance(data, dict):
                 raise AnalysisError("Payload segmentasi harus berupa objek JSON", 422)
             data = validate_typed_json_object(data, ImageryAnalysisRequest)
-            if not isinstance(upload, UploadFile):
+            # request.form() yields Starlette's UploadFile, which FastAPI's subclass does not match.
+            if not isinstance(upload, StarletteUploadFile):
                 raise AnalysisError("File GeoTIFF wajib diisi untuk upload segmentasi", 422)
             suffix = Path(upload.filename or "").suffix.casefold()
             if suffix not in {".tif", ".tiff"}:
