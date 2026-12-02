@@ -344,3 +344,16 @@ Lists that grow with data accept `limit` (default 500, max 1000) and `offset`; t
 body shape is unchanged and `X-Total-Count`/`X-Next-Offset` carry the totals.
 After editing `app/core/problem.py`, run `python -m scripts.export_error_codes`
 and copy `app/core/error_codes.json` to the frontend `src/services/apiErrorCodes.json`.
+
+
+### Security headers behind the reverse proxy
+
+The API sends one correct set of security headers. The proxy layers in front of it (nginx at the edge,
+Apache on the host) add their own copies, some contradictory (`X-Frame-Options: DENY` and `SAMEORIGIN`)
+and one `Content-Security-Policy` spread over several lines. That configuration is not in this repository.
+Check a deployed URL, from any machine, with:
+
+    python -m scripts.check_security_headers https://<host>/api/live
+
+It prints one `PROBLEM` line per duplicated, contradictory, or multi-line security header and exits 1; it
+exits 0 only when each header is sent once on one line. Use it as the acceptance test after any proxy change.
