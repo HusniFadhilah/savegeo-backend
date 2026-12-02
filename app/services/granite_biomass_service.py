@@ -22,7 +22,7 @@ import uuid
 import zipfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlencode
 
 import numpy as np
@@ -434,7 +434,7 @@ def granite_prediction_sources(prediction_id: str) -> list[tuple[Path, tuple[flo
     if not isinstance(entries, list) or not entries or len(entries) > MAX_GRANITE_BATCH_TILES:
         raise FileNotFoundError("Granite prediction manifest is invalid")
     chunk_root = root / prediction_id
-    sources = []
+    sources: list[tuple[Path, tuple[float, float, float, float] | None]] = []
     for entry in entries:
         if not isinstance(entry, dict):
             continue
@@ -449,7 +449,10 @@ def granite_prediction_sources(prediction_id: str) -> list[tuple[Path, tuple[flo
             continue
         path = chunk_root / name
         if path.is_file():
-            sources.append((path, tuple(float(value) for value in bounds)))
+            normalized_bounds: tuple[float, float, float, float] = (
+                float(bounds[0]), float(bounds[1]), float(bounds[2]), float(bounds[3])
+            )
+            sources.append((path, normalized_bounds))
     if not sources:
         raise FileNotFoundError("Granite prediction chunks are unavailable")
     with _PREDICTION_SOURCES_LOCK:
@@ -921,8 +924,11 @@ def _analyze_granite_large_aoi(
             if pending:
                 output_path = work_path / "granite_batch_prediction.npy"
                 with _MODEL_LOCK:
-                    output_entries = _run_model_inference(
-                        input_dir, checkpoint, config, output_path, return_output_files=True
+                    output_entries = cast(
+                        list[tuple[str, str]],
+                        _run_model_inference(
+                            input_dir, checkpoint, config, output_path, return_output_files=True
+                        ),
                     )
                 output_by_name = {
                     Path(filename).name: output_file
