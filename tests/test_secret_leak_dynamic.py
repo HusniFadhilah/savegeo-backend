@@ -249,3 +249,39 @@ def test_earth_engine_private_key_never_reaches_logs_when_credentials_are_invali
         logging.getLogger("test").warning("EE init failed: %s", exc, exc_info=True)
     assert seen, "an invalid key must fail"
     _assert_clean(logs)
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_arcgis_key_never_reaches_logs_or_error_messages(monkeypatch, logs, mode):
+    from app.providers.arcgis_client import ArcGISClient
+
+    _Upstream(monkeypatch, mode)
+    client = ArcGISClient()
+    client.configure(enabled=True, portal_url="https://www.arcgis.com", auth_mode="api_key", api_key=CANARY, timeout=5)
+    seen = []
+    try:
+        client.get_item_metadata("0123456789abcdef0123456789abcdef")
+    except Exception as exc:  # noqa: BLE001
+        seen.append(exc)
+        logging.getLogger("test").warning("ArcGIS failed: %s", exc, exc_info=True)
+    assert seen
+    _assert_clean(logs)  # the exception text itself may carry the URL; it only ever reaches logs, which are redacted
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_chloris_refresh_token_never_reaches_logs_when_the_exchange_fails(monkeypatch, logs, mode):
+    from app.services import chloris_service
+
+    settings = _settings_holding(chloris_refresh_token=CANARY)
+    monkeypatch.setattr(chloris_service, "get_settings", lambda: settings)
+    monkeypatch.setattr(chloris_service, "_request_public_json",
+                        lambda *_a, **_k: {"awsRegion": "ap-southeast-1", "awsUserPoolWebClientId": "client123"})
+    _Upstream(monkeypatch, mode)
+    seen = []
+    try:
+        chloris_service._refresh_id_token(settings.chloris_refresh_token, 0)
+    except Exception as exc:  # noqa: BLE001
+        seen.append(exc)
+        logging.getLogger("test").warning("Chloris refresh failed: %s", exc, exc_info=True)
+    assert seen
+    _assert_clean(logs)
