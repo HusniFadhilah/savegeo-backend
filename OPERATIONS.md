@@ -357,3 +357,26 @@ Check a deployed URL, from any machine, with:
 
 It prints one `PROBLEM` line per duplicated, contradictory, or multi-line security header and exits 1; it
 exits 0 only when each header is sent once on one line. Use it as the acceptance test after any proxy change.
+
+### Provider health, reference-model review, and secret redaction (C-12, C-8, M-3)
+
+`GET /api/admin/providers/health` (permission `config.read`) runs free, read-only checks of Earth Engine
+(evaluates the constant 1), Planetary Computer and Copernicus STAC (catalog root), NASA FIRMS (`mapkey_status`),
+Chloris (reachability and configuration), and Airbus OneAtlas (token request). Results are cached for 30 seconds
+(`?force=true` skips the cache) and contain a status (`ok`, `unconfigured`, `auth_failed`, `rate_limited`,
+`timeout`, `unreachable`, `http_error`, `invalid_response`) and a latency, never a key, token, or upstream body.
+`GET /api/admin/ai/health` does the same for the AI providers.
+
+`GET /api/admin/models/registry` lists uploaded and reference models (carbon, disaster, land cover) in one schema.
+Reference models carry a `definition_sha256` and a `review_status`: `unreviewed`, `approved` or `rejected` for the
+exact definition reviewed, or `needs_review` once the definition changed after a review.
+`POST /api/admin/models/registry/{registry}/{key}/review` (permission `model.approve`, recent MFA) records a review
+and an audit-log entry; `GET .../reviews` lists them. A review is a record: it does not switch a model on or off.
+Migration `0072_reference_model_reviews` adds the table; it is additive.
+
+Log lines are redacted by pattern and by value. Every credential the process reads (settings, sealed
+`system_config` values, AI provider keys and key pools) is registered with `app.core.logging_security`, and its exact
+value, also URL-encoded, is replaced by `[REDACTED_SECRET]` in log messages and tracebacks. This covers providers that
+echo a rejected key inside a sentence, which no pattern can recognise. `tests/test_secret_leak_dynamic.py` drives
+FIRMS, OneAtlas, the five AI providers (probes and SDK calls), SMTP, and Earth Engine with a canary secret against an
+upstream that echoes it, and fails if the canary reaches a log line or a client-facing error.

@@ -1484,6 +1484,17 @@ def _get_ai_config() -> dict:
 
 
 def load_ai_config() -> dict:
+    """Read AI provider config (DB, then env) and register its credentials for log redaction (finding M-3)."""
+    from app.core import logging_security
+
+    cfg = _read_ai_config()
+    for name, value in cfg.items():
+        if logging_security.looks_secret(name) or name.startswith("backup_keys"):
+            logging_security.register_secrets(value)
+    return cfg
+
+
+def _read_ai_config() -> dict:
     """Read AI provider config from SystemConfig DB with env-var fallback."""
     import os
 

@@ -193,8 +193,47 @@ def test_wildfire_event_page_uses_a_bounded_number_of_statements_per_event(volum
         counts[limit] = statements.count
     per_event = (counts[50] - counts[5]) / 45
     print(f"C7-AUDIT /api/disasters/wildfires/events rows={ROWS} statements(limit5)={counts[5]} statements(limit50)={counts[50]} per_event={per_event:.2f}")
-    # Hotspot counts are batched; what remains per event is the burned-area lookup.
-    assert per_event <= 3, f"{per_event:.1f} statements per event ({counts})"
+    # Hotspot counts and burned-area analyses are both read once per page.
+    assert per_event == 0, f"{per_event:.2f} statements per event ({counts})"
     started = time.perf_counter()
     assert client.get(f"/api/disasters/wildfires/events?limit=20&offset={ROWS - 25}").status_code == 200
     assert time.perf_counter() - started < DEEP_PAGE_SECONDS
+
+
+def test_burned_area_is_read_once_per_page_and_matches_the_per_event_path(volume_db, client, monkeypatch):
+    """Published burned-area results for a whole page cost a fixed number of queries and give the same values."""
+    from app.api.routes import wildfire_events
+    from app.services import disaster_capability_service
+
+    with volume_db.begin() as conn:
+        conn.execute(sa.text(
+            "INSERT INTO disaster_events (name, disaster_type, status, is_public, year, slug, hotspot_last_synced_at) "
+            "SELECT 'Analisis ' || g, 'forest_fire', 'published', true, 2023, 'analisis-' || g, now() "
+            "FROM generate_series(1, 60) g"))
+        conn.execute(sa.text(
+            "INSERT INTO disaster_aois (event_id, geojson) SELECT id, '{}'::jsonb FROM disaster_events WHERE slug LIKE 'analisis-%'"))
+        conn.execute(sa.text(
+            "INSERT INTO analysis_runs (event_id, model_id, aoi_id, status, completed_at) "
+            "SELECT a.event_id, 'fire_burned_area_v1', a.id, 'completed', now() FROM disaster_aois a "
+            "JOIN disaster_events e ON e.id = a.event_id WHERE e.slug LIKE 'analisis-%'"))
+        conn.execute(sa.text(
+            "INSERT INTO analysis_results (run_id, is_published, statistics, provenance, tile_url, published_at) "
+            "SELECT r.id, true, jsonb_build_object('area_ha', 100 + r.event_id % 7, 'product', 'test'), '{}'::jsonb, 'x', now() "
+            "FROM analysis_runs r JOIN disaster_events e ON e.id = r.event_id WHERE e.slug LIKE 'analisis-%'"))
+    monkeypatch.setattr(disaster_capability_service, "validate_persisted_result",
+                        lambda *_a, **_k: disaster_capability_service.CapabilityCheck(True, "ok", ()))
+    from app.db.models.disaster_event import DisasterEvent
+
+    maker = sessionmaker(bind=volume_db, autoflush=False)
+    with maker() as db:
+        events = db.execute(sa.select(DisasterEvent).where(DisasterEvent.slug.like("analisis-%"))).scalars().all()
+        assert len(events) == 60
+        single = {event.id: wildfire_events._published_burned_area(db, event) for event in events}
+    with maker() as db:
+        events = db.execute(sa.select(DisasterEvent).where(DisasterEvent.slug.like("analisis-%"))).scalars().all()
+        with _Statements(volume_db) as statements:
+            preloaded = wildfire_events.disaster_repo.list_published_analyses_batch(
+                db, [event.id for event in events], "fire_burned_area_v1")
+            batched = {event.id: wildfire_events._published_burned_area(db, event, preloaded) for event in events}
+    assert batched == single and all(value and value["area_ha"] >= 100 for value in batched.values())
+    assert statements.count <= 3, f"{statements.count} statements for 60 events"

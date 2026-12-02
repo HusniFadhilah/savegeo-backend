@@ -17,6 +17,7 @@ import re
 import tempfile
 import time
 import uuid
+from typing import Literal
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
@@ -719,6 +720,39 @@ def admin_model_registry(
     from app.services.model_catalog_service import unified_registry
 
     return {"models": paginate_list(unified_registry(db, model_type=model_type), window, response)}
+
+
+@router.post("/models/registry/{registry}/{key}/review")
+def admin_reference_model_review(
+    registry: Literal["carbon", "disaster", "landcover"], key: str, payload: ModelReviewRequest,
+    request: Request, admin: AdminUser = Depends(require_permission("model.approve")), db: Session = Depends(get_db),
+):
+    """Record an independent review of a reference model's current definition (finding C-8)."""
+    from app.services.audit_service import log_audit
+    from app.services.model_catalog_service import record_reference_review
+
+    try:
+        result = record_reference_review(db, registry=registry, key=key, decision=payload.decision,
+                                         reason=payload.reason.strip(), reviewer_id=admin.id)
+    except LookupError:
+        raise HTTPException(404, "Reference model not found") from None
+    log_audit(db, admin.id, "reference_model.review", "reference_model", f"{registry}:{key}",
+              {"decision": payload.decision, "definition_sha256": result["definition_sha256"]},
+              request.client.host if request.client else None)
+    return result
+
+
+@router.get("/models/registry/{registry}/{key}/reviews")
+def admin_reference_model_reviews(
+    registry: Literal["carbon", "disaster", "landcover"], key: str,
+    admin: AdminUser = Depends(require_permission("model.read")), db: Session = Depends(get_db),
+):
+    from app.db.models.reference_model_review import ReferenceModelReview
+
+    rows = db.query(ReferenceModelReview).filter_by(registry_name=registry, model_key=key).order_by(
+        ReferenceModelReview.created_at.desc(), ReferenceModelReview.id.desc()).limit(50).all()
+    return {"reviews": [{"definition_sha256": row.definition_sha256, "decision": row.decision, "reason": row.reason,
+                         "reviewer_id": row.reviewer_id, "created_at": row.created_at.isoformat()} for row in rows]}
 
 
 @router.get("/models")
@@ -2272,6 +2306,22 @@ async def ollama_models(admin: AdminUser = Depends(require_permission("config.re
 def admin_metrics(admin: AdminUser = Depends(require_permission("config.read"))):
     """Prometheus text: request, integration, and fallback counters across API and workers."""
     return PlainTextResponse(observability.render_prometheus(observability.collect()), media_type="text/plain; version=0.0.4")
+
+
+@router.get("/providers/health")
+async def data_provider_health(
+    request: Request,
+    force: bool = False,
+    admin: AdminUser = Depends(require_permission("config.read")),
+):
+    """Free, read-only live checks of Earth Engine, STAC, FIRMS, Chloris, and OneAtlas (finding C-12)."""
+    from app.services import provider_health_service
+
+    results = await run_in_threadpool(
+        lambda: provider_health_service.check_all(
+            earth_engine_initialized=bool(getattr(request.app.state, "ee_initialized", False)), force=force)
+    )
+    return {"providers": results, "healthy": all(item["status"] in {"ok", "unconfigured"} for item in results.values())}
 
 
 @router.get("/ai/health")

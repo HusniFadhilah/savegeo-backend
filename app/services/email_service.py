@@ -72,7 +72,8 @@ def _smtp_send(message: EmailMessage, request_id: str | None = None) -> None:
             getattr(exc, "smtp_code", None),
             exc,
         )
-        raise EmailDeliveryError(str(exc)) from exc
+        # The server reply can echo the credentials it rejected, so only the exception type travels on.
+        raise EmailDeliveryError(f"SMTP delivery failed ({type(exc).__name__})") from exc
 
 
 def send_password_reset_email(

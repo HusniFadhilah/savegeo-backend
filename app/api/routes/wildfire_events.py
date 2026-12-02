@@ -196,7 +196,7 @@ def _event(db: Session, slug: str) -> DisasterEvent:
     return event
 
 
-def _published_burned_area(db: Session, event: DisasterEvent) -> dict | None:
+def _published_burned_area(db: Session, event: DisasterEvent, preloaded: dict | None = None) -> dict | None:
     """Read only a compatible, published burned-area AnalysisResult.
 
     Hotspot observations and a legacy event field are deliberately not used as
@@ -206,10 +206,14 @@ def _published_burned_area(db: Session, event: DisasterEvent) -> dict | None:
     model = disaster_model_registry.get_model("fire_burned_area_v1")
     if not model or not model.get("enabled"):
         return None
-    for run, result in disaster_repo.list_published_analyses(db, event.id):
+    if preloaded is not None:
+        candidates = [(run, result, inputs) for run, result, inputs in preloaded.get(event.id, [])]
+    else:
+        candidates = [(run, result, None) for run, result in disaster_repo.list_published_analyses(db, event.id)]
+    for run, result, inputs in candidates:
         if run.model_id != "fire_burned_area_v1":
             continue
-        capability = disaster_capability_service.validate_persisted_result(db, event, run, result)
+        capability = disaster_capability_service.validate_persisted_result(db, event, run, result, current_inputs=inputs)
         if not capability.allowed:
             continue
         statistics = result.statistics or {}
@@ -492,12 +496,15 @@ def list_wildfire_events(
                 # temporarily unavailable.
                 pass
     hotspot_counts = _hotspot_counts(db, [event.id for event in events])
+    model = disaster_model_registry.get_model("fire_burned_area_v1")
+    burned_area_inputs = (disaster_repo.list_published_analyses_batch(db, [event.id for event in events], "fire_burned_area_v1")
+                          if model and model.get("enabled") else {})
     items = []
     for event in events:
         count, high_confidence_count = hotspot_counts.get(event.id, (0, 0))
         data = event.to_dict()
         data["official_reports"] = OFFICIAL_REPORTS.get(event.slug or "", [])
-        burned_area = _published_burned_area(db, event)
+        burned_area = _published_burned_area(db, event, burned_area_inputs)
         data.update(
             {
                 "title": data["name"],

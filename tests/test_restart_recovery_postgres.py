@@ -146,3 +146,95 @@ def test_idempotent_resubmission_after_restart_returns_the_same_job(maker, queue
     with maker() as db:  # new process, same request replayed by the client
         again, created = queue.prepare(db, "carbon", {"n": 9}, "user:7", idempotency_key="retry-after-restart")
     assert created is False and again.id == first_id
+
+
+# ---------------------------------------------------------------- field prediction worker
+
+
+@pytest.fixture()
+def field_worker(maker):
+    from app.workers import field_prediction_worker as worker
+
+    with maker() as db:
+        db.execute(sa.text("DELETE FROM carbon_calibration_runs"))
+        db.execute(sa.text("DELETE FROM carbon_calibration_datasets"))
+        db.execute(sa.text(
+            "INSERT INTO carbon_calibration_datasets (id, dataset_id, name, manifest, created_at, updated_at) "
+            "VALUES (1, 'ds-restart', 'Restart', '{}'::jsonb, now(), now())"))
+        db.commit()
+    return worker
+
+
+def _field_run(maker, worker, run_id="run-1", max_attempts=3):
+    with maker() as db:
+        db.execute(sa.text(
+            "INSERT INTO carbon_calibration_runs (id, dataset_pk, method, target_pool, parameters, created_at, max_attempts, run_after) "
+            "VALUES (:id, 1, :method, 'agb', '{}'::jsonb, now(), :max, now() - interval '1 minute')"),
+            {"id": run_id, "method": worker.JOB_METHOD, "max": max_attempts})
+        db.commit()
+    return run_id
+
+
+def _field_state(maker, run_id):
+    with maker() as db:
+        row = db.execute(sa.text("SELECT status, attempts, worker_id, error FROM carbon_calibration_runs WHERE id = :id"),
+                         {"id": run_id}).one()
+        return row.status, row.attempts, row.worker_id, row.error
+
+
+def _expire(maker, run_id):
+    with maker() as db:
+        db.execute(sa.text("UPDATE carbon_calibration_runs SET lease_expires_at = now() - interval '1 minute' WHERE id = :id"),
+                   {"id": run_id})
+        db.commit()
+
+
+def test_field_prediction_run_is_requeued_with_backoff_after_a_worker_crash(maker, field_worker):
+    run_id = _field_run(maker, field_worker)
+    assert field_worker.claim(maker, "worker-a", lease_seconds=60) == run_id
+    assert _field_state(maker, run_id)[:3] == ("running", 1, "worker-a")
+    assert field_worker.reconcile_expired(maker) == 0  # lease still valid
+    _expire(maker, run_id)                              # worker-a dies and its lease runs out
+    assert field_worker.reconcile_expired(maker) == 1
+    assert _field_state(maker, run_id)[:3] == ("queued", 1, None)
+    assert field_worker.claim(maker, "worker-b", lease_seconds=60) is None  # backoff: not runnable yet
+    with maker() as db:
+        db.execute(sa.text("UPDATE carbon_calibration_runs SET run_after = now() - interval '1 second' WHERE id = :id"), {"id": run_id})
+        db.commit()
+    assert field_worker.claim(maker, "worker-b", lease_seconds=60) == run_id
+    assert _field_state(maker, run_id)[:3] == ("running", 2, "worker-b")
+
+
+def test_a_replaced_field_prediction_worker_cannot_extend_the_lease(maker, field_worker):
+    run_id = _field_run(maker, field_worker)
+    field_worker.claim(maker, "worker-a", lease_seconds=60)
+    _expire(maker, run_id)
+    field_worker.reconcile_expired(maker)
+    with maker() as db:
+        db.execute(sa.text("UPDATE carbon_calibration_runs SET run_after = now() - interval '1 second'"))
+        db.commit()
+    field_worker.claim(maker, "worker-b", lease_seconds=60)
+    assert field_worker.heartbeat(maker, run_id, "worker-a", 60) is False
+    assert field_worker.heartbeat(maker, run_id, "worker-b", 60) is True
+
+
+def test_field_prediction_run_fails_clearly_when_the_attempts_run_out(maker, field_worker):
+    run_id = _field_run(maker, field_worker, max_attempts=2)
+    for _ in range(2):
+        with maker() as db:
+            db.execute(sa.text("UPDATE carbon_calibration_runs SET run_after = now() - interval '1 second' WHERE status = 'queued'"))
+            db.commit()
+        assert field_worker.claim(maker, "doomed", lease_seconds=60) == run_id
+        _expire(maker, run_id)
+        field_worker.reconcile_expired(maker)
+    status, attempts, worker_id, error = _field_state(maker, run_id)
+    assert (status, attempts, worker_id) == ("failed", 2, None)
+    assert error["code"] == "field_prediction_lease_expired"
+
+
+def test_two_field_prediction_workers_never_claim_the_same_run(maker, field_worker):
+    for index in range(3):
+        _field_run(maker, field_worker, run_id=f"run-{index}")
+    claimed = [field_worker.claim(maker, f"worker-{turn % 2}", lease_seconds=60) for turn in range(5)]
+    taken = [value for value in claimed if value]
+    assert len(taken) == len(set(taken)) == 3 and claimed[3:] == [None, None]
