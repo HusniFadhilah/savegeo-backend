@@ -7,3 +7,7 @@
 318fb65a16b95c3fa67c765688ea2d6d91ed0010:app/services/landcover_model_service.py:generic-api-key:158
 5d42e5f62d700abf87904e543a543ca08e7a815f:scripts/train_gedi_l4a_direct_model.py:generic-api-key:44
 e5d28d32c5ae46d2dda54085d13c3daec8de2073:app/services/dmrv/methodology.py:generic-api-key:102
+
+# Reviewed false positives: fake canary values in tests (2026-12-02), not credentials.
+09024cc76b3ba3a81c1f9a07696bdebc6edf72bb:tests/test_logging_security.py:generic-api-key:55
+09024cc76b3ba3a81c1f9a07696bdebc6edf72bb:tests/test_provider_health.py:generic-api-key:12
