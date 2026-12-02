@@ -9,6 +9,7 @@ import threading
 import httpx
 import pytest
 import requests
+import urllib3
 
 from app.core import observability, outbound_telemetry, tracing
 
@@ -158,3 +159,14 @@ def test_full_queue_drops_instead_of_blocking():
         exporter.submit({"spanId": "1"})
     dropped = [value for name, _l, value in observability.METRICS.snapshot() if name == "savegeo_trace_spans_dropped_total"]
     assert dropped == [5.0]
+
+
+def test_pinned_pool_is_named_after_the_provider_not_its_ip_address():
+    """public_http connects to a resolved IP and keeps the provider name in server_hostname."""
+    pool = urllib3.HTTPSConnectionPool("203.0.113.7", port=443, server_hostname="api.openai.com", assert_hostname="api.openai.com")
+    assert outbound_telemetry.pool_hostname(pool) == "api.openai.com"
+    assert outbound_telemetry.integration_for_host(outbound_telemetry.pool_hostname(pool)) == "ai_openai"
+    plain = urllib3.HTTPConnectionPool("planetarycomputer.microsoft.com", port=80)
+    assert outbound_telemetry.integration_for_host(outbound_telemetry.pool_hostname(plain)) == "planetary_computer_stac"
+    bare = urllib3.HTTPConnectionPool("203.0.113.7", port=80)
+    assert outbound_telemetry.integration_for_host(outbound_telemetry.pool_hostname(bare)) == "ip_address"

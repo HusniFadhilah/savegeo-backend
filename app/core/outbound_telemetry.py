@@ -135,6 +135,17 @@ def _timed(host: str | None, method: str, call: Callable[[], Any], status_of: Ca
         record_call(integration, outcome, time.perf_counter() - started)
 
 
+def pool_hostname(pool: Any) -> str | None:
+    """The provider's name for a urllib3 pool.
+
+    ``app.core.public_http`` connects to a pre-resolved IP address and keeps the real name in
+    ``server_hostname`` (for certificate checks). Using ``pool.host`` alone would file every pinned
+    call under ``ip_address``; production showed exactly that on 2 December 2026.
+    """
+    conn_kw = getattr(pool, "conn_kw", None) or {}
+    return conn_kw.get("server_hostname") or conn_kw.get("assert_hostname") or getattr(pool, "host", None)
+
+
 def _patch_urllib3() -> None:
     from urllib3.connectionpool import HTTPConnectionPool
 
@@ -142,7 +153,7 @@ def _patch_urllib3() -> None:
 
     @functools.wraps(original)
     def urlopen(self: Any, method: str, url: str, *args: Any, **kwargs: Any) -> Any:
-        return _timed(getattr(self, "host", None), str(method).upper(),
+        return _timed(pool_hostname(self), str(method).upper(),
                       lambda: original(self, method, url, *args, **kwargs), lambda r: int(getattr(r, "status", 0) or 0))
 
     HTTPConnectionPool.urlopen = urlopen  # type: ignore[method-assign]
