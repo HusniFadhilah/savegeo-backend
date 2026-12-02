@@ -59,6 +59,8 @@ GRANITE_BATCH_TILE_AREA_KM2 = 180.0
 GRANITE_BATCH_TILES_PER_ATTEMPT = 2
 MAX_GRANITE_BATCH_TILES = 50_000
 MAX_GRANITE_BATCH_CANDIDATE_CELLS = 1_000_000
+GRANITE_DENSITY_SAMPLE_LIMIT = 100_000
+GRANITE_DENSITY_SAMPLE_PER_CHUNK_LIMIT = 4_096
 GRANITE_PREDICTION_ID_RE = re.compile(r"^[a-f0-9]{32}$")
 GRANITE_JOB_ID_RE = re.compile(r"^[a-f0-9-]{36}$")
 GRANITE_DEFAULT_PALETTE = ["#440154", "#414487", "#2a788e", "#22a884", "#7ad151", "#fde725"]
@@ -372,6 +374,101 @@ def _prediction_array(result: Any) -> np.ndarray:
     return array.astype(np.float32, copy=False)
 
 
+def _density_distribution(
+    values: np.ndarray,
+    *,
+    sampled: bool,
+    scale_m: int,
+    weights: np.ndarray | None = None,
+) -> dict[str, Any]:
+    """Build the compact density histogram and percentiles used by the stats chart."""
+    density = np.asarray(values, dtype=np.float64).reshape(-1)
+    density = density[np.isfinite(density)]
+    if not density.size:
+        return {"histogram": None, "percentiles": {}}
+    density_weights = None
+    if weights is not None:
+        candidate_weights = np.asarray(weights, dtype=np.float64).reshape(-1)
+        if candidate_weights.size == density.size and np.isfinite(candidate_weights).all() and np.all(candidate_weights > 0):
+            density_weights = candidate_weights
+    low = float(np.min(density))
+    high = float(np.max(density))
+    histogram_low, histogram_high = (low, high) if high > low else (low - 0.5, high + 0.5)
+    counts, edges = np.histogram(density, bins=32, range=(histogram_low, histogram_high), weights=density_weights)
+    quantile_levels = np.asarray([0.02, 0.05, 0.25, 0.5, 0.75, 0.95, 0.98])
+    if density_weights is None:
+        quantiles = np.quantile(density, quantile_levels)
+    else:
+        order = np.argsort(density)
+        ordered_density = density[order]
+        ordered_weights = density_weights[order]
+        cumulative_centers = np.cumsum(ordered_weights) - (ordered_weights / 2)
+        quantiles = np.interp(quantile_levels * np.sum(ordered_weights), cumulative_centers, ordered_density)
+    return {
+        "histogram": {
+            "bucket_means": ((edges[:-1] + edges[1:]) / 2).astype(float).tolist(),
+            "counts": counts.astype(float).tolist() if density_weights is not None else counts.astype(int).tolist(),
+            "pixel_count": int(density.size),
+            "sampled": sampled,
+            "scale_m": scale_m,
+        },
+        "percentiles": {
+            key: round(float(value), 2)
+            for key, value in zip(("p2", "p5", "p25", "median", "p75", "p95", "p98"), quantiles, strict=True)
+        },
+    }
+
+
+def _granite_visual_range(
+    mode: str,
+    configured_min: float,
+    configured_max: float,
+    minimum: float,
+    maximum: float,
+    percentiles: dict[str, Any],
+) -> tuple[float, float]:
+    """Apply the selected AOI stretch or retain the administrator's fixed range."""
+    low: Any
+    high: Any
+    if mode == "admin":
+        low, high = configured_min, configured_max
+    elif mode == "min_max":
+        low, high = minimum, maximum
+    elif mode == "p5_95":
+        low, high = percentiles.get("p5"), percentiles.get("p95")
+    else:
+        low, high = percentiles.get("p2"), percentiles.get("p98")
+    try:
+        low_value, high_value = float(low), float(high)
+    except (TypeError, ValueError):
+        low_value, high_value = minimum, maximum
+    if not math.isfinite(low_value) or not math.isfinite(high_value) or high_value <= low_value:
+        low_value, high_value = minimum, maximum
+    if high_value <= low_value:
+        high_value = low_value + 1.0
+    return low_value, high_value
+
+
+def _sample_granite_chunk_density(state: dict[str, Any], carbon: np.ndarray) -> None:
+    """Keep a bounded, evenly spaced per-chunk sample for large-AOI summaries."""
+    total_chunks = max(1, int(state.get("chunks_total", 1)))
+    per_chunk = max(1, min(GRANITE_DENSITY_SAMPLE_PER_CHUNK_LIMIT, math.ceil(GRANITE_DENSITY_SAMPLE_LIMIT / total_chunks)))
+    sample = np.asarray(carbon, dtype=np.float64).reshape(-1)
+    if not sample.size:
+        return
+    if sample.size > per_chunk:
+        indices = np.linspace(0, sample.size - 1, num=per_chunk, dtype=np.int64)
+        sample = sample[indices]
+    target = state.setdefault("density_sample", [])
+    target_weights = state.setdefault("density_sample_weights", [])
+    remaining = max(0, GRANITE_DENSITY_SAMPLE_LIMIT - len(target))
+    if remaining:
+        chunk_weight = float(np.asarray(carbon).size / len(sample))
+        sample = sample[:remaining]
+        target.extend(float(value) for value in sample)
+        target_weights.extend([chunk_weight] * len(sample))
+
+
 def _pixel_area_m2(source) -> float:
     from pyproj import CRS, Geod, Transformer
 
@@ -655,6 +752,8 @@ def _create_granite_batch_plan(directory: Path, aoi, original_area_ha: float) ->
         "minimum": None,
         "maximum": None,
         "images_used_max": 0,
+        "density_sample": [],
+        "density_sample_weights": [],
     }
     _atomic_json(directory / "state.json", state)
     return state
@@ -685,6 +784,7 @@ def _granite_batch_result(
     vis_min: float,
     vis_max: float,
     vis_palette: list[str],
+    visualization_mode: str,
     started: float,
 ) -> dict[str, Any]:
     from app.core.config import get_settings
@@ -706,6 +806,19 @@ def _granite_batch_result(
         sources.append({"file": raster_path.name, "bounds": bounds})
     if not sources or int(state["valid_pixels"]) <= 0 or float(state["valid_area_m2"]) <= 0:
         raise AnalysisError("Tidak ada piksel HLS valid pada seluruh potongan AOI untuk inferensi IBM Granite.", 422)
+    # Older durable jobs may have finished some tiles before the distribution
+    # sample was added to their checkpoint. Recover a bounded sample from their
+    # already persisted density rasters so their final chart and stretch remain
+    # useful without rerunning model inference.
+    if not state.get("density_sample"):
+        try:
+            import rasterio
+
+            for source in sources:
+                with rasterio.open(chunk_root / source["file"]) as raster:
+                    _sample_granite_chunk_density(state, raster.read(1, masked=True).compressed())
+        except Exception as exc:  # noqa: BLE001 - summary fallback must not invalidate a completed map
+            logger.warning("IBM Granite batch density sample recovery failed (%s)", type(exc).__name__)
     manifest_path = prediction_root / f"{prediction_id}.json"
     _atomic_json(manifest_path, {"schema": 1, "prediction_id": prediction_id, "sources": sources})
 
@@ -716,6 +829,17 @@ def _granite_batch_result(
     std_carbon = math.sqrt(max(0.0, mean_square - mean_carbon * mean_carbon))
     original_area_ha = float(state["original_aoi_area_ha"])
     co2_factor = float(config_service.get_analysis_defaults(db)["carbon_co2_factor"])
+    minimum = float(state["minimum"])
+    maximum = float(state["maximum"])
+    distribution = _density_distribution(
+        np.asarray(state.get("density_sample", []), dtype=np.float64),
+        sampled=True,
+        scale_m=MODEL_SCALE_M,
+        weights=np.asarray(state.get("density_sample_weights", []), dtype=np.float64),
+    )
+    vis_min, vis_max = _granite_visual_range(
+        visualization_mode, vis_min, vis_max, minimum, maximum, distribution["percentiles"]
+    )
     tile_query = urlencode({"min": vis_min, "max": vis_max, "palette": ",".join(vis_palette)})
     tile_url = f"/api/carbon/granite-tiles/{prediction_id}/{{z}}/{{x}}/{{y}}.png?{tile_query}"
     model_meta = {
@@ -728,16 +852,20 @@ def _granite_batch_result(
         "input_scale_m": MODEL_SCALE_M,
     }
     progress = _granite_batch_progress(state)
+    estimated_statistics: dict[str, Any] = {
+        "mean": round(mean_carbon, 2),
+        "std_dev": round(std_carbon, 2),
+        "min": round(minimum, 2),
+        "max": round(maximum, 2),
+        "n_pixels": int(state["valid_pixels"]),
+        "percentiles": distribution["percentiles"],
+    }
+    if distribution["histogram"]:
+        estimated_statistics["histogram"] = distribution["histogram"]
     return {
         "carbon_estimated": {
             "tile_url": tile_url,
-            "statistics": {
-                "mean": round(mean_carbon, 2),
-                "std_dev": round(std_carbon, 2),
-                "min": round(float(state["minimum"]), 2),
-                "max": round(float(state["maximum"]), 2),
-                "n_pixels": int(state["valid_pixels"]),
-            },
+            "statistics": estimated_statistics,
             "unit": "Mg C/ha",
             "target_pool": "aboveground_biomass_carbon",
             "vis_params": {"min": vis_min, "max": vis_max, "palette": vis_palette},
@@ -766,6 +894,7 @@ def _granite_batch_result(
             "calculation_mode": "clipped_aoi",
             "reference_dataset": TARGET_DATASET,
             "analysis_year": year,
+            "visualization_mode": visualization_mode,
             "inference_date_range": f"{start_date} to {end_date}",
             "scale": MODEL_SCALE_M,
             "map_resolution_m": MODEL_SCALE_M,
@@ -826,6 +955,7 @@ def _analyze_granite_large_aoi(
     vis_min: float,
     vis_max: float,
     vis_palette: list[str],
+    visualization_mode: str,
     paths: tuple[Path, Path, str],
     started: float,
 ) -> dict[str, Any]:
@@ -960,6 +1090,7 @@ def _analyze_granite_large_aoi(
                     if not math.isfinite(pixel_area_m2) or pixel_area_m2 <= 0:
                         raise AnalysisError("Resolusi potongan HLS tidak valid untuk menghitung stok karbon.", 422)
                     carbon = np.maximum(agb[valid], 0.0) * CARBON_FRACTION
+                    _sample_granite_chunk_density(state, carbon)
                     density_sum = float(np.sum(carbon, dtype=np.float64))
                     density_square_sum = float(np.sum(np.square(carbon, dtype=np.float64), dtype=np.float64))
                     pixel_count = int(carbon.size)
@@ -1001,6 +1132,7 @@ def _analyze_granite_large_aoi(
         vis_min,
         vis_max,
         vis_palette,
+        visualization_mode,
         started,
     )
 
@@ -1016,6 +1148,9 @@ def analyze_granite_biomass(db: Session, data: dict[str, Any]) -> dict[str, Any]
     if not math.isfinite(original_area_ha) or original_area_ha <= 0:
         raise AnalysisError("AOI harus memiliki luas lebih dari nol.", 400)
     year, start_month, end_month, start_date, end_date = _analysis_period(data)
+    visualization_mode = str(data.get("auto_vis_mode") or "p2_98").lower()
+    if visualization_mode not in {"admin", "p2_98", "p5_95", "min_max"}:
+        visualization_mode = "p2_98"
     vis_min = float(data.get("vis_min", 0))
     vis_max = float(data.get("vis_max", 200))
     if not math.isfinite(vis_min) or not math.isfinite(vis_max):
@@ -1057,6 +1192,7 @@ def analyze_granite_biomass(db: Session, data: dict[str, Any]) -> dict[str, Any]
             vis_min,
             vis_max,
             vis_palette,
+            visualization_mode,
             paths,
             started,
         )
@@ -1118,6 +1254,15 @@ def analyze_granite_biomass(db: Session, data: dict[str, Any]) -> dict[str, Any]
         min_carbon = float(np.min(carbon))
         max_carbon = float(np.max(carbon))
         valid_pixels = int(carbon.size)
+        distribution = _density_distribution(carbon, sampled=False, scale_m=MODEL_SCALE_M)
+        vis_min, vis_max = _granite_visual_range(
+            visualization_mode,
+            vis_min,
+            vis_max,
+            min_carbon,
+            max_carbon,
+            distribution["percentiles"],
+        )
         valid_area_ha = valid_pixels * pixel_area_m2 / 10_000
         prediction_id = _persist_carbon_raster(raster_path, agb, valid)
 
@@ -1139,16 +1284,19 @@ def analyze_granite_biomass(db: Session, data: dict[str, Any]) -> dict[str, Any]
         "carbon_fraction": CARBON_FRACTION,
         "input_scale_m": MODEL_SCALE_M,
     }
+    estimated_statistics: dict[str, Any] = {
+        "mean": round(mean_carbon, 2),
+        "std_dev": round(std_carbon, 2),
+        "min": round(min_carbon, 2),
+        "max": round(max_carbon, 2),
+        "n_pixels": valid_pixels,
+        "histogram": distribution["histogram"],
+        "percentiles": distribution["percentiles"],
+    }
     return {
         "carbon_estimated": {
             "tile_url": tile_url,
-            "statistics": {
-                "mean": round(mean_carbon, 2),
-                "std_dev": round(std_carbon, 2),
-                "min": round(min_carbon, 2),
-                "max": round(max_carbon, 2),
-                "n_pixels": valid_pixels,
-            },
+            "statistics": estimated_statistics,
             "unit": "Mg C/ha",
             "target_pool": "aboveground_biomass_carbon",
             "vis_params": {"min": vis_min, "max": vis_max, "palette": vis_palette},
@@ -1177,6 +1325,7 @@ def analyze_granite_biomass(db: Session, data: dict[str, Any]) -> dict[str, Any]
             "calculation_mode": "clipped_aoi",
             "reference_dataset": TARGET_DATASET,
             "analysis_year": year,
+            "visualization_mode": visualization_mode,
             "inference_date_range": f"{start_date} to {end_date}",
             "scale": MODEL_SCALE_M,
             "map_resolution_m": MODEL_SCALE_M,
