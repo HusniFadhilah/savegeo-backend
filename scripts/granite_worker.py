@@ -41,14 +41,25 @@ def main() -> int:
 
         with torch.inference_mode():
             results, filenames = model.inference_on_dir(input_dir)
-        if len(results) != 1 or len(filenames) != 1:
-            raise ValueError("TerraTorch did not return one prediction")
-        prediction = results[0]
-        if hasattr(prediction, "detach"):
-            prediction = prediction.detach().cpu().numpy()
-        np.save(output_path, np.asarray(prediction), allow_pickle=False)
+        if not results or len(results) != len(filenames):
+            raise ValueError("TerraTorch returned an incomplete prediction batch")
+        output_files = []
+        for index, (prediction, filename) in enumerate(zip(results, filenames, strict=True)):
+            if hasattr(prediction, "detach"):
+                prediction = prediction.detach().cpu().numpy()
+            if len(results) == 1:
+                prediction_path = Path(output_path)
+            else:
+                # Input names are created by SAVEGEO; use only their basename
+                # so a TerraTorch filename can never choose an output path.
+                stem = Path(str(filename)).stem
+                if not stem or any(char not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-" for char in stem):
+                    stem = f"tile-{index:05d}"
+                prediction_path = Path(output_path).with_name(f"{Path(output_path).stem}-{stem}.npy")
+            np.save(prediction_path, np.asarray(prediction), allow_pickle=False)
+            output_files.append(prediction_path.name)
         Path(metadata_path).write_text(
-            json.dumps({"filenames": [str(filename) for filename in filenames]}),
+            json.dumps({"filenames": [str(filename) for filename in filenames], "output_files": output_files}),
             encoding="utf-8",
         )
         return 0

@@ -74,7 +74,7 @@ def reap(db, now=None):
 def claim(db, token, now=None, lease=60):
     now = time.time() if now is None else now
     row = db.query(AnalysisJob).filter_by(status="queued", cancel_requested=False).order_by(
-        AnalysisJob.created_at, AnalysisJob.id).with_for_update(skip_locked=True).first()
+        AnalysisJob.updated_at, AnalysisJob.created_at, AnalysisJob.id).with_for_update(skip_locked=True).first()
     if row is None:
         db.rollback()
         return None
@@ -94,6 +94,37 @@ def heartbeat(db, job_id, token, now=None, lease=60):
             {"heartbeat_at": now, "lease_expires_at": now + lease}, synchronize_session=False)
     db.commit()
     return bool(ok)
+
+
+def yield_job(db, job_id, token, progress):
+    """Requeue a long, checkpointed job while releasing its current lease."""
+    row = db.query(AnalysisJob).filter_by(id=job_id).with_for_update().first()
+    if row is None:
+        raise RuntimeError("Analysis job no longer exists")
+    if (
+        row.status != "running"
+        or row.lease_owner != token
+        or row.lease_expires_at is None
+        or row.lease_expires_at < time.time()
+        or row.cancel_requested
+    ):
+        raise RuntimeError("Analysis lease is no longer owned")
+    now = time.time()
+    row.status = "queued"
+    row.lease_owner = None
+    row.lease_expires_at = None
+    # A checkpointed yield is normal progress, not a failed retry. Keep the
+    # queue's three-attempt recovery allowance for actual failed slices.
+    row.attempts = 0
+    row.updated_at = now
+    row.document = {
+        **row.document,
+        "status": "queued",
+        "progress": progress,
+        "updated_at": now,
+    }
+    db.commit()
+    return True
 
 
 def write_document(db, job_id, document, token=None):
