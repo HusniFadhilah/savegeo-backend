@@ -336,7 +336,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dahana-csv", type=Path, default=Path("examples/dmrv/pt_dahana_subang_field_inventory.csv"))
+    parser.add_argument("--dahana-csv", type=Path, default=Path("app/data/dmrv/pt_dahana_subang_field_inventory.csv"))
     parser.add_argument("--bu-dessy-csv", type=Path, default=Path("tests/fixtures/dmrv/bu_dessy_sample.csv"))
     parser.add_argument("--output", type=Path, default=Path("var/reports/c13_field_validation.json"))
     args = parser.parse_args()

@@ -49,7 +49,7 @@ from app.workers.dmrv_worker import run_one
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CSV_PATH = ROOT / "examples" / "dmrv" / "pt_dahana_subang_field_inventory.csv"
+CSV_PATH = ROOT / "app" / "data" / "dmrv" / "pt_dahana_subang_field_inventory.csv"
 CSV_FILENAME = CSV_PATH.name
 PROJECT_NAME = "CONTOH dMRV · PT Dahana Subang (data survei + simulasi)"
 PROJECT_CREATE_KEY = "seed-dahana-demo-project-v1"
