@@ -14,9 +14,10 @@ def test_2010_predictors_merge_landsat7_to_cover_landsat5_acquisition_gaps():
 
 
 def test_gedi_l4a_training_uses_native_footprint_scale():
-    gedi_l4a_dataset = "_".join(("GEDI", "L4A", "MONTHLY"))
-    assert carbon_pool_service._training_sample_scale({"key": gedi_l4a_dataset, "resolution": 25}) == 25
-    assert carbon_pool_service._training_sample_scale({"key": "GEDI_L4D", "resolution": 30}) == 300
+    assert carbon_pool_service._training_sample_scale({
+        "gee_id": "LARSE/GEDI/GEDI04_A_002_MONTHLY", "resolution": 25,
+    }) == 25
+    assert carbon_pool_service._training_sample_scale({"gee_id": "LARSE/GEDI/GEDI04_D_002", "resolution": 30}) == 300
 
 
 def test_agb_rf_supports_large_aoi_while_other_regional_rf_limits_remain():

@@ -188,7 +188,7 @@ def _training_sample_plan(is_detritus, area, sample_count):
 def _training_sample_scale(meta):
     """Keep sparse GEDI L4A footprints visible to the training sampler."""
     native_scale = max(1, int(meta["resolution"]))
-    if meta.get("key") == "GEDI_L4A_MONTHLY":
+    if meta.get("gee_id") == "LARSE/GEDI/GEDI04_A_002_MONTHLY":
         return native_scale
     return max(300, native_scale)
 
