@@ -23,6 +23,7 @@ import zipfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
+from urllib.parse import urlencode
 
 import numpy as np
 import requests
@@ -54,9 +55,16 @@ MAX_RASTER_PIXELS = 300_000
 MAX_DOWNLOAD_BYTES = 30 * 1024 * 1024
 MAX_MODEL_CHECKPOINT_BYTES = 400 * 1024 * 1024
 MAX_MODEL_CONFIG_BYTES = 128 * 1024
+GRANITE_BATCH_TILE_AREA_KM2 = 180.0
+GRANITE_BATCH_TILES_PER_ATTEMPT = 2
+MAX_GRANITE_BATCH_TILES = 50_000
+MAX_GRANITE_BATCH_CANDIDATE_CELLS = 1_000_000
 GRANITE_PREDICTION_ID_RE = re.compile(r"^[a-f0-9]{32}$")
+GRANITE_JOB_ID_RE = re.compile(r"^[a-f0-9-]{36}$")
 GRANITE_DEFAULT_PALETTE = ["#440154", "#414487", "#2a788e", "#22a884", "#7ad151", "#fde725"]
 _MODEL_LOCK = threading.RLock()
+_PREDICTION_SOURCES_LOCK = threading.RLock()
+_PREDICTION_SOURCES_CACHE: dict[str, tuple[int, int, list[tuple[Path, tuple[float, float, float, float] | None]]]] = {}
 _ROOT = Path(__file__).resolve().parents[2]
 _WORKER = _ROOT / "scripts" / "granite_worker.py"
 
@@ -154,7 +162,14 @@ def _ensure_model_assets(paths: tuple[Path, Path, str]) -> tuple[Path, Path, str
         lock_path.unlink(missing_ok=True)
 
 
-def _run_model_inference(input_dir: Path, checkpoint: Path, config: Path, output_path: Path) -> list[str]:
+def _run_model_inference(
+    input_dir: Path,
+    checkpoint: Path,
+    config: Path,
+    output_path: Path,
+    *,
+    return_output_files: bool = False,
+) -> list[str] | list[tuple[str, str]]:
     python = os.getenv("GRANITE_PYTHON", sys.executable)
     metadata_path = output_path.with_suffix(".json")
     try:
@@ -185,6 +200,20 @@ def _run_model_inference(input_dir: Path, checkpoint: Path, config: Path, output
         filenames = payload.get("filenames")
         if not isinstance(filenames, list) or any(not isinstance(name, str) for name in filenames):
             raise ValueError("invalid worker response")
+        if return_output_files:
+            output_files = payload.get("output_files")
+            if (
+                not isinstance(output_files, list)
+                or len(output_files) != len(filenames)
+                or any(
+                    not isinstance(name, str)
+                    or Path(name).name != name
+                    or not name.endswith(".npy")
+                    for name in output_files
+                )
+            ):
+                raise ValueError("invalid worker output list")
+            return list(zip(filenames, output_files, strict=True))
         return filenames
     except subprocess.TimeoutExpired as exc:
         logger.warning("IBM Granite worker timed out")
@@ -242,7 +271,9 @@ def _hls_composite(aoi, start_date: str, end_date: str):
     return scaled.addBands(common_valid).unmask(0), count
 
 
-def _download_hls_raster(image, aoi, destination: Path) -> tuple[Path, int]:
+def _download_hls_raster(
+    image, aoi, destination: Path, *, raster_name: str = "granite_hls_input.tif",
+) -> tuple[Path, int]:
     import rasterio
 
     download_path = None
@@ -291,7 +322,9 @@ def _download_hls_raster(image, aoi, destination: Path) -> tuple[Path, int]:
 
     if not payload or len(payload) > MAX_DOWNLOAD_BYTES:
         raise AnalysisError("Ukuran raster HLS tidak valid atau melebihi batas aman.", 413)
-    raster_path = destination / "granite_hls_input.tif"
+    if Path(raster_name).name != raster_name or not raster_name.endswith(".tif"):
+        raise ValueError("Invalid Granite HLS raster name")
+    raster_path = destination / raster_name
     raster_path.write_bytes(payload)
     try:
         with rasterio.open(raster_path) as source:
@@ -306,10 +339,14 @@ def _download_hls_raster(image, aoi, destination: Path) -> tuple[Path, int]:
     return raster_path, len(payload)
 
 
-def _prepare_model_raster(source_path: Path, prediction_dir: Path):
+def _prepare_model_raster(
+    source_path: Path, prediction_dir: Path, *, input_name: str = "hls_l30_aoi.tif",
+):
     import rasterio
 
-    input_path = prediction_dir / "hls_l30_aoi.tif"
+    if Path(input_name).name != input_name or not input_name.endswith(".tif"):
+        raise ValueError("Invalid Granite model input name")
+    input_path = prediction_dir / input_name
     with rasterio.open(source_path) as source:
         spectral = source.read((1, 2, 3, 4, 5, 6))
         valid = source.read(7) > 0
@@ -371,18 +408,75 @@ def granite_prediction_path(prediction_id: str) -> Path:
     return path
 
 
-def _persist_carbon_raster(source_path: Path, agb: np.ndarray, valid: np.ndarray) -> str:
+def granite_prediction_sources(prediction_id: str) -> list[tuple[Path, tuple[float, float, float, float] | None]]:
+    """Resolve either a single prediction raster or safe chunk sources."""
+    from app.core.config import get_settings
+
+    if not GRANITE_PREDICTION_ID_RE.fullmatch(prediction_id):
+        raise FileNotFoundError("Invalid Granite prediction id")
+    root = Path(get_settings().model_dir).expanduser().resolve() / "granite_biomass_predictions"
+    single = root / f"{prediction_id}.tif"
+    if single.is_file():
+        return [(single, None)]
+    manifest_path = root / f"{prediction_id}.json"
+    if not manifest_path.is_file() or manifest_path.stat().st_size > 32 * 1024 * 1024:
+        raise FileNotFoundError("Granite prediction raster not found")
+    manifest_stat = manifest_path.stat()
+    with _PREDICTION_SOURCES_LOCK:
+        cached = _PREDICTION_SOURCES_CACHE.get(prediction_id)
+        if cached and cached[:2] == (manifest_stat.st_mtime_ns, manifest_stat.st_size):
+            return cached[2]
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise FileNotFoundError("Granite prediction manifest is unavailable") from exc
+    entries = manifest.get("sources") if isinstance(manifest, dict) else None
+    if not isinstance(entries, list) or not entries or len(entries) > MAX_GRANITE_BATCH_TILES:
+        raise FileNotFoundError("Granite prediction manifest is invalid")
+    chunk_root = root / prediction_id
+    sources = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        name, bounds = entry.get("file"), entry.get("bounds")
+        if not isinstance(name, str) or not re.fullmatch(r"chunk-[0-9]{6}\.tif", name):
+            continue
+        if (
+            not isinstance(bounds, list)
+            or len(bounds) != 4
+            or any(isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) for value in bounds)
+        ):
+            continue
+        path = chunk_root / name
+        if path.is_file():
+            sources.append((path, tuple(float(value) for value in bounds)))
+    if not sources:
+        raise FileNotFoundError("Granite prediction chunks are unavailable")
+    with _PREDICTION_SOURCES_LOCK:
+        if len(_PREDICTION_SOURCES_CACHE) >= 8:
+            _PREDICTION_SOURCES_CACHE.pop(next(iter(_PREDICTION_SOURCES_CACHE)))
+        _PREDICTION_SOURCES_CACHE[prediction_id] = (manifest_stat.st_mtime_ns, manifest_stat.st_size, sources)
+    return sources
+
+
+def _persist_carbon_raster(
+    source_path: Path,
+    agb: np.ndarray,
+    valid: np.ndarray,
+    *,
+    output_path: Path | None = None,
+) -> str:
     """Store one tiled, overview-enabled raster for fast on-demand map tiles."""
     import rasterio
     from rasterio.enums import Resampling
 
     from app.core.config import get_settings
 
-    prediction_id = uuid.uuid4().hex
     output_dir = Path(get_settings().model_dir).expanduser().resolve() / "granite_biomass_predictions"
     output_dir.mkdir(parents=True, exist_ok=True)
-    output_path = output_dir / f"{prediction_id}.tif"
-    partial_path = output_dir / f".{prediction_id}.partial.tif"
+    output_path = output_path or output_dir / f"{uuid.uuid4().hex}.tif"
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    partial_path = output_path.with_name(f".{output_path.name}.{os.getpid()}.partial.tif")
     nodata = -9999.0
     try:
         with rasterio.open(source_path) as source:
@@ -427,7 +521,482 @@ def _persist_carbon_raster(source_path: Path, agb: np.ndarray, valid: np.ndarray
         output_path.unlink(missing_ok=True)
         logger.exception("Could not persist IBM Granite carbon prediction raster")
         raise AnalysisError("Peta hasil IBM Granite tidak dapat disimpan untuk ditampilkan.", 503) from exc
-    return prediction_id
+    return output_path.stem
+
+
+def _granite_batch_directory(job_id: str) -> Path:
+    from app.core.config import get_settings
+
+    if not GRANITE_JOB_ID_RE.fullmatch(job_id):
+        raise AnalysisError("ID pekerjaan batch IBM Granite tidak valid.", 400)
+    try:
+        normalized_id = str(uuid.UUID(job_id))
+    except ValueError as exc:
+        raise AnalysisError("ID pekerjaan batch IBM Granite tidak valid.", 400) from exc
+    directory = (
+        Path(get_settings().model_dir).expanduser().resolve()
+        / "granite_biomass_batches"
+        / normalized_id
+    )
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory
+
+
+def _atomic_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        temporary.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _read_granite_batch_state(directory: Path) -> dict[str, Any] | None:
+    path = directory / "state.json"
+    if not path.is_file() or path.stat().st_size > 8 * 1024 * 1024:
+        return None
+    try:
+        state = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return state if isinstance(state, dict) and state.get("schema") == 1 else None
+
+
+def _create_granite_batch_plan(directory: Path, aoi, original_area_ha: float) -> dict[str, Any]:
+    """Partition a large AOI into equal-area cells small enough for Granite."""
+    try:
+        from pyproj import Transformer
+        from shapely.geometry import box, mapping, shape
+        from shapely.ops import transform as transform_geometry
+        from shapely.prepared import prep
+
+        geometry_info = aoi.getInfo()
+        geometry = shape(geometry_info)
+        if geometry.is_empty:
+            raise ValueError("AOI is empty")
+        to_equal_area = Transformer.from_crs("EPSG:4326", "EPSG:6933", always_xy=True)
+        to_wgs84 = Transformer.from_crs("EPSG:6933", "EPSG:4326", always_xy=True)
+        projected = transform_geometry(to_equal_area.transform, geometry)
+        if not projected.is_valid:
+            projected = projected.buffer(0)
+        if projected.is_empty or not projected.is_valid:
+            raise ValueError("AOI cannot be partitioned")
+        min_x, min_y, max_x, max_y = projected.bounds
+    except AnalysisError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - AOI geometry libraries are optional runtime dependencies
+        logger.warning("IBM Granite batch AOI partition failed (%s)", type(exc).__name__)
+        raise AnalysisError("AOI besar tidak dapat dibagi menjadi potongan pemrosesan.", 422) from exc
+
+    cell_size_m = math.sqrt(GRANITE_BATCH_TILE_AREA_KM2 * 1_000_000)
+    min_col = math.floor(min_x / cell_size_m)
+    max_col = math.ceil(max_x / cell_size_m)
+    min_row = math.floor(min_y / cell_size_m)
+    max_row = math.ceil(max_y / cell_size_m)
+    candidate_count = (max_col - min_col) * (max_row - min_row)
+    if candidate_count < 1 or candidate_count > MAX_GRANITE_BATCH_CANDIDATE_CELLS:
+        raise AnalysisError("Cakupan AOI terlalu luas atau terlalu renggang untuk satu pekerjaan batch IBM Granite.", 413)
+
+    prepared = prep(projected)
+    chunks_dir = directory / "chunks"
+    chunks_dir.mkdir(parents=True, exist_ok=True)
+    chunk_count = 0
+    try:
+        for col in range(min_col, max_col):
+            left = col * cell_size_m
+            right = left + cell_size_m
+            for row in range(min_row, max_row):
+                bottom = row * cell_size_m
+                cell = box(left, bottom, right, bottom + cell_size_m)
+                if not prepared.intersects(cell):
+                    continue
+                part = projected.intersection(cell)
+                if part.is_empty or part.area <= 1:
+                    continue
+                if chunk_count >= MAX_GRANITE_BATCH_TILES:
+                    raise AnalysisError("AOI menghasilkan terlalu banyak potongan IBM Granite untuk satu pekerjaan.", 413)
+                geographic = transform_geometry(to_wgs84.transform, part)
+                if geographic.is_empty:
+                    continue
+                west, south, east, north = geographic.bounds
+                entry = {
+                    "index": chunk_count,
+                    "geometry": mapping(geographic),
+                    "bounds": [west, south, east, north],
+                    "area_km2": round(float(part.area / 1_000_000), 6),
+                }
+                _atomic_json(chunks_dir / f"chunk-{chunk_count:06d}.json", entry)
+                chunk_count += 1
+    except AnalysisError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("IBM Granite batch grid generation failed (%s)", type(exc).__name__)
+        raise AnalysisError("Grid pemrosesan AOI besar IBM Granite tidak dapat dibuat.", 422) from exc
+
+    if chunk_count == 0:
+        raise AnalysisError("AOI tidak menghasilkan potongan daratan untuk pemrosesan IBM Granite.", 422)
+    state = {
+        "schema": 1,
+        "prediction_id": uuid.uuid4().hex,
+        "created_at": time.time(),
+        "original_aoi_area_ha": float(original_area_ha),
+        "chunks_total": chunk_count,
+        "next_chunk": 0,
+        "skipped_chunks": 0,
+        "valid_pixels": 0,
+        "valid_area_m2": 0.0,
+        "carbon_total_mg": 0.0,
+        "density_area_sum": 0.0,
+        "density_square_area_sum": 0.0,
+        "minimum": None,
+        "maximum": None,
+        "images_used_max": 0,
+    }
+    _atomic_json(directory / "state.json", state)
+    return state
+
+
+def _granite_batch_progress(state: dict[str, Any]) -> dict[str, Any]:
+    total = max(1, int(state["chunks_total"]))
+    completed = int(state["next_chunk"])
+    return {
+        "stage": "granite_tile_inference",
+        "completed": completed,
+        "total": total,
+        "percent": round(min(100.0, completed / total * 100), 1),
+        "message": f"Peta IBM Granite · {completed:,}/{total:,} potongan",
+    }
+
+
+def _granite_batch_result(
+    db: Session,
+    state: dict[str, Any],
+    directory: Path,
+    year: int,
+    start_month: int,
+    end_month: int,
+    start_date: str,
+    end_date: str,
+    images_used: int,
+    vis_min: float,
+    vis_max: float,
+    vis_palette: list[str],
+    started: float,
+) -> dict[str, Any]:
+    from app.core.config import get_settings
+
+    prediction_id = str(state["prediction_id"])
+    prediction_root = Path(get_settings().model_dir).expanduser().resolve() / "granite_biomass_predictions"
+    chunk_root = prediction_root / prediction_id
+    sources = []
+    for index in range(int(state["chunks_total"])):
+        chunk_path = directory / "chunks" / f"chunk-{index:06d}.json"
+        raster_path = chunk_root / f"chunk-{index:06d}.tif"
+        if not raster_path.is_file():
+            continue
+        try:
+            chunk = json.loads(chunk_path.read_text(encoding="utf-8"))
+            bounds = chunk["bounds"]
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        sources.append({"file": raster_path.name, "bounds": bounds})
+    if not sources or int(state["valid_pixels"]) <= 0 or float(state["valid_area_m2"]) <= 0:
+        raise AnalysisError("Tidak ada piksel HLS valid pada seluruh potongan AOI untuk inferensi IBM Granite.", 422)
+    manifest_path = prediction_root / f"{prediction_id}.json"
+    _atomic_json(manifest_path, {"schema": 1, "prediction_id": prediction_id, "sources": sources})
+
+    valid_area_ha = float(state["valid_area_m2"]) / 10_000
+    total_carbon_tons = float(state["carbon_total_mg"])
+    mean_carbon = total_carbon_tons / valid_area_ha if valid_area_ha else 0.0
+    mean_square = float(state["density_square_area_sum"]) / float(state["valid_area_m2"])
+    std_carbon = math.sqrt(max(0.0, mean_square - mean_carbon * mean_carbon))
+    original_area_ha = float(state["original_aoi_area_ha"])
+    co2_factor = float(config_service.get_analysis_defaults(db)["carbon_co2_factor"])
+    tile_query = urlencode({"min": vis_min, "max": vis_max, "palette": ",".join(vis_palette)})
+    tile_url = f"/api/carbon/granite-tiles/{prediction_id}/{{z}}/{{x}}/{{y}}.png?{tile_query}"
+    model_meta = {
+        "provider": "ibm_granite_hls",
+        "target_dataset_key": TARGET_DATASET,
+        "input_dataset": HLS_COLLECTION,
+        "input_bands": list(MODEL_BANDS),
+        "training_reference": "NASA GEDI L4A",
+        "carbon_fraction": CARBON_FRACTION,
+        "input_scale_m": MODEL_SCALE_M,
+    }
+    progress = _granite_batch_progress(state)
+    return {
+        "carbon_estimated": {
+            "tile_url": tile_url,
+            "statistics": {
+                "mean": round(mean_carbon, 2),
+                "std_dev": round(std_carbon, 2),
+                "min": round(float(state["minimum"]), 2),
+                "max": round(float(state["maximum"]), 2),
+                "n_pixels": int(state["valid_pixels"]),
+            },
+            "unit": "Mg C/ha",
+            "target_pool": "aboveground_biomass_carbon",
+            "vis_params": {"min": vis_min, "max": vis_max, "palette": vis_palette},
+            "inference_mode": "ibm_granite_hls_pixel_map",
+        },
+        "carbon_reference": {
+            "tile_url": None,
+            "name": "GEDI L4A (sumber label pelatihan model)",
+            "full_name": "NASA GEDI Level 4A; provenance pelatihan, bukan observasi referensi AOI ini",
+            "resolution": 25,
+            "statistics": None,
+            "description": "Model memprediksi AGB dari NASA HLS L30; GEDI L4A hanya sumber label pelatihan.",
+        },
+        "area_info": {
+            "calculation_mode": "valid_hls_pixels",
+            "original_aoi_area_ha": round(original_area_ha, 2),
+            "filtering_area_ha": round(valid_area_ha, 2),
+            "calculation_area_ha": round(valid_area_ha, 2),
+            "total_carbon_tons": round(total_carbon_tons, 2),
+            "carbon_dioxide_equivalent_tons": round(total_carbon_tons * co2_factor, 2),
+        },
+        "model_info": {
+            "model_name": MODEL_NAME,
+            "algorithm": "TerraTorch pixel-wise regression",
+            "version": "1",
+            "calculation_mode": "clipped_aoi",
+            "reference_dataset": TARGET_DATASET,
+            "analysis_year": year,
+            "inference_date_range": f"{start_date} to {end_date}",
+            "scale": MODEL_SCALE_M,
+            "map_resolution_m": MODEL_SCALE_M,
+            "images_used": int(images_used),
+            "co2_conversion_factor": co2_factor,
+            "gee_deployable": False,
+            "statistics_available": True,
+            "provider": "ibm_granite_hls",
+            "carbon_fraction": CARBON_FRACTION,
+            "training_reference": "NASA GEDI L4A",
+            "accuracy_status": "global_zero_shot; local_field_validation_required",
+            "batch_processing": True,
+            "batch_progress": progress,
+            "chunks_total": int(state["chunks_total"]),
+            "chunks_with_valid_data": len(sources),
+            "chunks_without_valid_data": int(state["skipped_chunks"]),
+            "caveat_note": (
+                "Estimasi eksperimental dari AGB global IBM Granite; dikonversi ke karbon dengan faktor 0,47. "
+                "Belum divalidasi terhadap pengukuran lapangan Indonesia. Peta menampilkan prediksi per piksel "
+                "pada grid HLS 30 m. AOI besar diproses bertahap per potongan."
+            ),
+            "validation_note": (
+                "Estimasi eksperimental zero-shot dari model global IBM Granite. Hasil ini belum divalidasi "
+                "dengan pengukuran lapangan di Indonesia; GEDI L4A adalah sumber label pelatihan, bukan "
+                "validasi untuk AOI ini."
+            ),
+            "method_description": (
+                "Komposit median NASA HLS L30 dengan band Blue, Green, Red, NIR, SWIR1, SWIR2; "
+                "Fmask mengeluarkan awan, bayangan, salju, area berdekatan awan, dan air. "
+                "Prediksi AGB dikalikan 0,47 untuk memperoleh Mg C/ha."
+            ),
+            "month_range": f"{start_month}-{end_month}",
+            **model_meta,
+        },
+        "data_quality": {
+            "valid_pixel_pct": round(min(100.0, valid_area_ha / original_area_ha * 100), 2) if original_area_ha else 0,
+            "gap_filled": False,
+            "images_used": int(images_used),
+            "coefficient_of_variation_pct": round(std_carbon / mean_carbon * 100, 2) if mean_carbon else None,
+            "model_r2": None,
+            "model_rmse": None,
+            "cloud_mask_technique": "HLS Fmask bits 1-5 (water/cloud/adjacency/shadow/snow excluded)",
+        },
+        "processing_time": round(time.perf_counter() - started, 1),
+    }
+
+
+def _analyze_granite_large_aoi(
+    db: Session,
+    data: dict[str, Any],
+    aoi,
+    original_area_ha: float,
+    year: int,
+    start_month: int,
+    end_month: int,
+    start_date: str,
+    end_date: str,
+    vis_min: float,
+    vis_max: float,
+    vis_palette: list[str],
+    paths: tuple[Path, Path, str],
+    started: float,
+) -> dict[str, Any]:
+    import ee
+    import rasterio
+
+    job_id = data.get("_analysis_job_id")
+    if not isinstance(job_id, str):
+        raise AnalysisError(
+            "AOI IBM Granite di atas 250 km² harus dijalankan melalui antrean pekerjaan analisis.",
+            413,
+        )
+    directory = _granite_batch_directory(job_id)
+    state = _read_granite_batch_state(directory)
+    if state is None:
+        state = _create_granite_batch_plan(directory, aoi, original_area_ha)
+    if (
+        not isinstance(state.get("chunks_total"), int)
+        or not isinstance(state.get("next_chunk"), int)
+        or not 0 <= state["next_chunk"] <= state["chunks_total"] <= MAX_GRANITE_BATCH_TILES
+    ):
+        raise AnalysisError("Checkpoint pekerjaan batch IBM Granite tidak valid.", 500)
+    progress = _granite_batch_progress(state)
+    if callable(data.get("_granite_progress_callback")):
+        data["_granite_progress_callback"](progress)
+
+    checkpoint, config, expected_sha256 = _ensure_model_assets(paths)
+    if _sha256(checkpoint).lower() != expected_sha256.lower():
+        raise AnalysisError("Checkpoint IBM Granite tidak lolos verifikasi SHA-256.", 503)
+
+    from app.core.config import get_settings
+
+    prediction_root = Path(get_settings().model_dir).expanduser().resolve() / "granite_biomass_predictions"
+    prediction_id = str(state["prediction_id"])
+    chunk_raster_root = prediction_root / prediction_id
+    chunk_raster_root.mkdir(parents=True, exist_ok=True)
+    durable_job = False
+    if os.getenv("SAVEGEO_ANALYSIS_LEASE"):
+        from app.services import analysis_queue
+
+        durable_job = analysis_queue.enabled()
+    progress_callback = data.get("_granite_progress_callback")
+
+    while state["next_chunk"] < state["chunks_total"]:
+        start_index = int(state["next_chunk"])
+        scan_index = start_index
+        skipped_this_slice = 0
+        pending: list[dict[str, Any]] = []
+
+        with TemporaryDirectory(prefix="savegeo-granite-batch-") as temp_dir:
+            work_path = Path(temp_dir)
+            input_dir = work_path / "input"
+            input_dir.mkdir()
+
+            while scan_index < state["chunks_total"] and len(pending) < GRANITE_BATCH_TILES_PER_ATTEMPT:
+                chunk_path = directory / "chunks" / f"chunk-{scan_index:06d}.json"
+                try:
+                    chunk = json.loads(chunk_path.read_text(encoding="utf-8"))
+                    tile_aoi = ee.Geometry(chunk["geometry"])
+                except (OSError, ValueError, KeyError, TypeError) as exc:
+                    raise AnalysisError("Data salah satu potongan AOI IBM Granite tidak dapat dibaca.", 500) from exc
+
+                try:
+                    composite, images_used = _hls_composite(tile_aoi, start_date, end_date)
+                except AnalysisError as exc:
+                    if exc.status_code == 422 and "Tidak ada citra NASA HLS" in str(exc):
+                        skipped_this_slice += 1
+                        scan_index += 1
+                        continue
+                    raise
+                except ee.EEException as exc:
+                    logger.warning("IBM Granite HLS chunk failed (%s)", type(exc).__name__)
+                    raise AnalysisError("Earth Engine gagal menyiapkan salah satu potongan citra HLS.", 422) from exc
+
+                chunk_name = f"granite_tile_{scan_index:06d}.tif"
+                raster_path, _download_size = _download_hls_raster(
+                    composite, tile_aoi, work_path, raster_name=chunk_name
+                )
+                model_input, valid = _prepare_model_raster(
+                    raster_path, input_dir, input_name=chunk_name
+                )
+                if not valid.any():
+                    skipped_this_slice += 1
+                    scan_index += 1
+                    continue
+                pending.append({
+                    "index": scan_index,
+                    "chunk": chunk,
+                    "source_path": raster_path,
+                    "model_input": model_input,
+                    "valid": valid,
+                    "images_used": images_used,
+                })
+                scan_index += 1
+
+            if pending:
+                output_path = work_path / "granite_batch_prediction.npy"
+                with _MODEL_LOCK:
+                    output_entries = _run_model_inference(
+                        input_dir, checkpoint, config, output_path, return_output_files=True
+                    )
+                output_by_name = {
+                    Path(filename).name: output_file
+                    for filename, output_file in output_entries
+                }
+                for tile in pending:
+                    input_name = tile["model_input"].name
+                    output_name = output_by_name.get(input_name)
+                    if output_name is None:
+                        output_name = output_by_name.get(Path(input_name).name)
+                    if output_name is None:
+                        raise AnalysisError("TerraTorch tidak mengembalikan prediksi untuk salah satu potongan AOI.", 422)
+                    output_raster = output_path.parent / output_name
+                    if not output_raster.is_file():
+                        raise AnalysisError("Hasil inferensi TerraTorch untuk salah satu potongan tidak ditemukan.", 422)
+                    try:
+                        prediction = np.load(output_raster, allow_pickle=False)
+                    except (OSError, ValueError) as exc:
+                        raise AnalysisError("TerraTorch menghasilkan raster prediksi yang tidak valid.", 422) from exc
+                    agb = _prediction_array(prediction)
+                    valid = tile["valid"] & np.isfinite(agb)
+                    if agb.shape != tile["valid"].shape:
+                        raise AnalysisError("Dimensi prediksi IBM Granite tidak cocok dengan potongan HLS.", 422)
+                    if not valid.any():
+                        skipped_this_slice += 1
+                        continue
+                    with rasterio.open(tile["source_path"]) as source:
+                        pixel_area_m2 = _pixel_area_m2(source)
+                    if not math.isfinite(pixel_area_m2) or pixel_area_m2 <= 0:
+                        raise AnalysisError("Resolusi potongan HLS tidak valid untuk menghitung stok karbon.", 422)
+                    carbon = np.maximum(agb[valid], 0.0) * CARBON_FRACTION
+                    density_sum = float(np.sum(carbon, dtype=np.float64))
+                    density_square_sum = float(np.sum(np.square(carbon, dtype=np.float64), dtype=np.float64))
+                    pixel_count = int(carbon.size)
+                    chunk_output = chunk_raster_root / f"chunk-{tile['index']:06d}.tif"
+                    _persist_carbon_raster(
+                        tile["source_path"], agb, valid, output_path=chunk_output
+                    )
+                    area_m2 = pixel_count * pixel_area_m2
+                    state["valid_pixels"] = int(state["valid_pixels"]) + pixel_count
+                    state["valid_area_m2"] = float(state["valid_area_m2"]) + area_m2
+                    state["carbon_total_mg"] = float(state["carbon_total_mg"]) + density_sum * pixel_area_m2 / 10_000
+                    state["density_area_sum"] = float(state["density_area_sum"]) + density_sum * pixel_area_m2
+                    state["density_square_area_sum"] = float(state["density_square_area_sum"]) + density_square_sum * pixel_area_m2
+                    chunk_min, chunk_max = float(np.min(carbon)), float(np.max(carbon))
+                    state["minimum"] = chunk_min if state["minimum"] is None else min(float(state["minimum"]), chunk_min)
+                    state["maximum"] = chunk_max if state["maximum"] is None else max(float(state["maximum"]), chunk_max)
+                    state["images_used_max"] = max(int(state["images_used_max"]), int(tile["images_used"]))
+
+        state["next_chunk"] = scan_index
+        state["skipped_chunks"] = int(state["skipped_chunks"]) + skipped_this_slice
+        _atomic_json(directory / "state.json", state)
+        progress = _granite_batch_progress(state)
+        if callable(progress_callback):
+            progress_callback(progress)
+
+        if state["next_chunk"] < state["chunks_total"] and durable_job:
+            return {"_granite_batch_pending": True, "progress": progress}
+
+    return _granite_batch_result(
+        db,
+        state,
+        directory,
+        year,
+        start_month,
+        end_month,
+        start_date,
+        end_date,
+        int(state["images_used_max"]),
+        vis_min,
+        vis_max,
+        vis_palette,
+        started,
+    )
 
 
 def analyze_granite_biomass(db: Session, data: dict[str, Any]) -> dict[str, Any]:
@@ -440,9 +1009,6 @@ def analyze_granite_biomass(db: Session, data: dict[str, Any]) -> dict[str, Any]
         raise AnalysisError(str(exc), 400) from exc
     if not math.isfinite(original_area_ha) or original_area_ha <= 0:
         raise AnalysisError("AOI harus memiliki luas lebih dari nol.", 400)
-    if original_area_ha > MAX_AOI_AREA_HA:
-        raise AnalysisError("Model IBM Granite dibatasi untuk AOI hingga 250 km² per analisis.", 413)
-
     year, start_month, end_month, start_date, end_date = _analysis_period(data)
     vis_min = float(data.get("vis_min", 0))
     vis_max = float(data.get("vis_max", 200))
@@ -471,6 +1037,23 @@ def analyze_granite_biomass(db: Session, data: dict[str, Any]) -> dict[str, Any]
         # optional runtime must not spend provider quota before failing locally.
         raise AnalysisError("Model IBM Granite belum diaktifkan atau runtime/checkpoint belum lengkap di server.", 503)
     started = time.perf_counter()
+    if original_area_ha > MAX_AOI_AREA_HA:
+        return _analyze_granite_large_aoi(
+            db,
+            data,
+            aoi,
+            original_area_ha,
+            year,
+            start_month,
+            end_month,
+            start_date,
+            end_date,
+            vis_min,
+            vis_max,
+            vis_palette,
+            paths,
+            started,
+        )
     import ee
 
     try:

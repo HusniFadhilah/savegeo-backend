@@ -90,7 +90,7 @@ _GEE_SERVING_JOB_TYPES = {
     "landcover_change", "landcover_transition", "landcover_change_map",
     "landcover_hotspots", "landcover_fusion",
 }
-_CARBON_CACHE_SCHEMA = 6
+_CARBON_CACHE_SCHEMA = 7
 _UPSTREAM_CONNECTION_ERROR = (
     "Koneksi ke layanan data eksternal terputus sebelum respons diterima. "
     "Coba jalankan ulang analisis; jika berulang, kecilkan AOI/rentang waktu "
@@ -524,7 +524,16 @@ def _run_job(
     cache_key: str | None = None,
     owner: str | None = None,
 ) -> None:
-    _write_job(job_id, {"job_id": job_id, "type": job_type, "status": "running", "started_at": _now()})
+    previous_document = _read_job(job_id)
+    start_document = {
+        "job_id": job_id,
+        "type": job_type,
+        "status": "running",
+        "started_at": previous_document.get("started_at") or _now(),
+    }
+    if previous_document.get("progress") is not None:
+        start_document["progress"] = previous_document["progress"]
+    _write_job(job_id, start_document)
     db = SessionLocal()
     if cache_key and owner:
         _upsert_carbon_cache(db, cache_key=cache_key, owner=owner, job_id=job_id, job_type=job_type, status="running")
@@ -545,7 +554,47 @@ def _run_job(
                 lambda: _analyze_carbon_job(db, payload), job_id=job_id,
             )
         elif job_type == "carbon_local":
-            result = carbon_service.analyze_carbon_local(db, payload)
+            from app.registries.granite_biomass_registry import MODEL_NAME as GRANITE_BIOMASS_MODEL_NAME
+
+            if payload.get("model_name") == GRANITE_BIOMASS_MODEL_NAME:
+                def report_granite_progress(progress: dict[str, Any]) -> None:
+                    current = _read_job(job_id)
+                    _write_job(
+                        job_id,
+                        {
+                            "job_id": job_id,
+                            "type": job_type,
+                            "status": "running",
+                            "started_at": current.get("started_at"),
+                            "progress": progress,
+                        },
+                    )
+
+                granite_payload = {
+                    **payload,
+                    "_analysis_job_id": job_id,
+                    "_granite_progress_callback": report_granite_progress,
+                }
+                result = carbon_service.analyze_carbon_local(db, granite_payload)
+                if isinstance(result, dict) and result.get("_granite_batch_pending"):
+                    progress = result.get("progress")
+                    if not isinstance(progress, dict):
+                        raise AnalysisError("Progres pekerjaan batch IBM Granite tidak valid.", 500)
+                    if cache_key and owner:
+                        _upsert_carbon_cache(
+                            db, cache_key=cache_key, owner=owner, job_id=job_id,
+                            job_type=job_type, status="queued",
+                        )
+                    if not analysis_queue.enabled():
+                        raise AnalysisError("Antrean tahan restart belum aktif untuk meneruskan AOI IBM Granite besar.", 503)
+                    lease_token = os.getenv("SAVEGEO_ANALYSIS_LEASE")
+                    if not lease_token:
+                        raise AnalysisError("Lease antrean pekerjaan IBM Granite tidak tersedia.", 503)
+                    with SessionLocal() as queue_db:
+                        analysis_queue.yield_job(queue_db, job_id, lease_token, progress)
+                    return
+            else:
+                result = carbon_service.analyze_carbon_local(db, payload)
         elif job_type == "carbon_delta":
             result = carbon_service.analyze_carbon_delta(db, payload)
         elif job_type == "geotiff":
@@ -741,6 +790,8 @@ def _create_analysis_job_sync(request: Request, data: dict[str, Any], viewer: Ap
     # current, reviewed identity and stores that server-side on the queued job.
     payload.pop("_server_model_pin", None)
     payload.pop("_server_serving_revision", None)
+    payload.pop("_analysis_job_id", None)
+    payload.pop("_granite_progress_callback", None)
     ensure_job_feature_access(viewer, job_type, db, payload)
     preflight_report = run_analysis_preflight(job_type, payload)
     if preflight_report["status"] == "blocked":

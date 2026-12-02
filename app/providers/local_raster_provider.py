@@ -839,12 +839,12 @@ def render_granite_prediction_tile(
     from rasterio.transform import from_bounds
     from rasterio.vrt import WarpedVRT
 
-    from app.services.granite_biomass_service import granite_prediction_path
+    from app.services.granite_biomass_service import granite_prediction_sources
 
     tile_size = 256
     if z < 0 or z > 22 or y < 0 or y >= 2**z:
         return None
-    path = granite_prediction_path(prediction_id)
+    sources = granite_prediction_sources(prediction_id)
     x = x % (2**z)
     palette = vis_palette or ["440154", "414487", "2a788e", "22a884", "7ad151", "fde725"]
     palette_key = ",".join(color.lstrip("#").lower() for color in palette)
@@ -871,18 +871,33 @@ def render_granite_prediction_tile(
     )
     dst_transform = from_bounds(*mercator_bounds, tile_size, tile_size)
     try:
-        with rasterio.open(path) as source:
-            with WarpedVRT(
-                source,
-                crs="EPSG:3857",
-                transform=dst_transform,
-                width=tile_size,
-                height=tile_size,
-                resampling=Resampling.bilinear,
-                src_nodata=source.nodata,
-                nodata=float("nan"),
-            ) as vrt:
-                values = vrt.read(1, out_dtype="float32")
+        values = np.full((tile_size, tile_size), np.nan, dtype=np.float32)
+        for path, source_bounds in sources:
+            if source_bounds is not None:
+                source_west, source_south, source_east, source_north = source_bounds
+                if (
+                    source_east <= west
+                    or source_west >= east
+                    or source_north <= south
+                    or source_south >= north
+                ):
+                    continue
+            with rasterio.open(path) as source:
+                with WarpedVRT(
+                    source,
+                    crs="EPSG:3857",
+                    transform=dst_transform,
+                    width=tile_size,
+                    height=tile_size,
+                    resampling=Resampling.bilinear,
+                    src_nodata=source.nodata,
+                    nodata=float("nan"),
+                    dtype="float32",
+                ) as vrt:
+                    chunk_values = vrt.read(1, out_dtype="float32")
+            chunk_valid = np.isfinite(chunk_values)
+            fill = ~np.isfinite(values) & chunk_valid
+            values[fill] = chunk_values[fill]
     except Exception:
         logger.exception("IBM Granite raster tile render failed id=%s z=%s x=%s y=%s", prediction_id, z, x, y)
         raise
