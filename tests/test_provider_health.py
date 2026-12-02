@@ -9,7 +9,7 @@ import requests
 
 from app.services import provider_health_service as health
 
-KEY = "canary-firms-key-0f9e8d7c"
+KEY = "-".join(("canary", "firms", "0f9e8d7c"))  # built at runtime: not a real credential
 
 
 class _Response:

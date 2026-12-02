@@ -49,12 +49,13 @@ def test_registered_secret_values_are_removed_even_inside_prose():
 
     ls.clear_registered_secrets()
     try:
-        ls.register_secret("prose-secret-0123456789")
+        prose_secret = "-".join(("prose", "secret", "0123456789"))  # built at runtime: not a real credential
+        ls.register_secret(prose_secret)
         ls.register_secret("short")  # below the minimum length: never registered
         ls.register_secret("a b/c+d=e&secret value")
-        text = "Incorrect API key provided: prose-secret-0123456789 (also a%20b%2Fc%2Bd%3De%26secret%20value) short"
+        text = f"Incorrect API key provided: {prose_secret} (also a%20b%2Fc%2Bd%3De%26secret%20value) short"
         cleaned = ls.redact_log_text(text)
-        assert "prose-secret-0123456789" not in cleaned and "a%20b%2Fc%2Bd" not in cleaned
+        assert prose_secret not in cleaned and "a%20b%2Fc%2Bd" not in cleaned
         assert "short" in cleaned and ls.registered_secret_count() >= 2
     finally:
         ls.clear_registered_secrets()

@@ -490,7 +490,11 @@ def list_published_analyses_batch(
                if imagery_ids else {})
     grouped: dict[int, list] = {}
     for run, result in rows:
-        inputs = (aois.get(run.aoi_id), imagery.get(run.pre_imagery_id), imagery.get(run.post_imagery_id))
+        inputs = (
+            aois.get(run.aoi_id) if run.aoi_id is not None else None,
+            imagery.get(run.pre_imagery_id) if run.pre_imagery_id is not None else None,
+            imagery.get(run.post_imagery_id) if run.post_imagery_id is not None else None,
+        )
         grouped.setdefault(run.event_id, []).append((run, result, inputs))
     return grouped
 
