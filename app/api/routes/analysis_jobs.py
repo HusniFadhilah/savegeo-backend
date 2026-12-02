@@ -168,11 +168,15 @@ def _write_job(job_id: str, data: dict[str, Any]) -> None:
                     os.getenv("SAVEGEO_ANALYSIS_LEASE")):
                 return
     path = _job_path(job_id)
-    if path.exists() and "owner" not in data:
+    if path.exists():
         with path.open("r", encoding="utf-8") as previous_file:
-            previous_owner = json.load(previous_file).get("owner")
+            previous_document = json.load(previous_file)
+        for private_key in ("_retry_payload", "_retry_cache_key"):
+            if private_key not in data and private_key in previous_document:
+                data[private_key] = previous_document[private_key]
+        previous_owner = previous_document.get("owner")
         if previous_owner:
-            data = {**data, "owner": previous_owner}
+            data = {**data, "owner": data.get("owner") or previous_owner}
     data = {**data, "updated_at": _now()}
     fd, tmp_name = tempfile.mkstemp(prefix=f"{job_id}.", suffix=".tmp", dir=str(path.parent))
     try:
@@ -888,7 +892,15 @@ def _create_analysis_job_sync(request: Request, data: dict[str, Any], viewer: Ap
         raise
     try:
         output_registry_service.register_action_outputs(db, job_id)
-        _write_job(job_id, {"job_id": job_id, "type": job_type, "status": "queued", "created_at": _now(), "owner": owner})
+        _write_job(job_id, {
+            "job_id": job_id,
+            "type": job_type,
+            "status": "queued",
+            "created_at": _now(),
+            "owner": owner,
+            "_retry_payload": payload,
+            "_retry_cache_key": cache_key,
+        })
         if cache_key:
             _upsert_carbon_cache(db, cache_key=cache_key, owner=owner, job_id=job_id, job_type=job_type, status="queued")
         future = _executor.submit(_run_job, job_id, job_type, payload, cache_key, owner)
@@ -918,11 +930,94 @@ def get_analysis_job(
         db,
         provenance.parameters if provenance is not None else None,
     )
-    job = {key: value for key, value in job.items() if key != "owner"}
+    job = {key: value for key, value in job.items() if key != "owner" and not key.startswith("_")}
     if job.get("status") == "failed":
         status_code = int(job.get("status_code") or 500)
         return {k: v for k, v in job.items() if k != "status_code"} | {"http_status": status_code}
     return job
+
+
+@router.post("/analysis-jobs/{job_id}/retry")
+def retry_analysis_job(
+    job_id: str,
+    viewer: AppViewer = Depends(get_current_app_viewer),
+    db: Session = Depends(get_db),
+):
+    owner = job_owner_key(viewer)
+    durable_queue = analysis_queue.enabled()
+    if durable_queue:
+        current_record = db.get(AnalysisJob, job_id)
+        if current_record is None or current_record.owner != owner:
+            raise HTTPException(404, "Job not found")
+        job_type = current_record.kind
+        saved_payload = current_record.payload
+        job_document = current_record.document
+    else:
+        job_document = _read_job(job_id)
+        if job_document.get("owner") != owner:
+            raise HTTPException(404, "Job not found")
+        job_type = str(job_document.get("type") or "")
+        saved_payload = job_document.get("_retry_payload")
+    provenance = db.get(AnalysisProvenance, job_id)
+    ensure_job_feature_access(
+        viewer,
+        job_type,
+        db,
+        provenance.parameters if provenance is not None else saved_payload,
+    )
+
+    if durable_queue:
+        row, retried = analysis_queue.retry_failed(db, job_id, owner)
+        job_type = row.kind
+        payload = row.payload
+        cache_key = row.cache_key
+        job_document = row.document
+    else:
+        payload = saved_payload or (provenance.parameters if provenance is not None else None)
+        cache_key = job_document.get("_retry_cache_key")
+        current_status = job_document.get("status")
+        retried = False
+        if current_status not in {"queued", "running", "succeeded"}:
+            if current_status != "failed":
+                raise HTTPException(409, "Only failed analysis jobs can be retried")
+            status_code = int(job_document.get("status_code") or 500)
+            if status_code not in {408, 425, 429} and status_code < 500:
+                raise HTTPException(409, "This failure needs its input or configuration corrected before retrying")
+            if not isinstance(payload, dict):
+                raise HTTPException(409, "The saved analysis input is no longer available")
+            if not _job_slots.acquire(blocking=False):
+                raise HTTPException(429, "Too many analyses are running. Try again shortly.", headers={"Retry-After": "30"})
+            _write_job(job_id, {
+                "job_id": job_id,
+                "type": job_type,
+                "status": "queued",
+                "created_at": job_document.get("created_at") or _now(),
+                "owner": owner,
+                "_retry_payload": payload,
+                "_retry_cache_key": cache_key,
+            })
+            retried = True
+
+    if retried:
+        provenance_service.update_analysis_provenance(
+            db, job_id, status="queued", error_code=None, completed_at=None,
+        )
+        if cache_key:
+            _upsert_carbon_cache(
+                db, cache_key=cache_key, owner=owner, job_id=job_id,
+                job_type=job_type, status="queued",
+            )
+        if not durable_queue:
+            future = _executor.submit(_run_job, job_id, job_type, payload, cache_key, owner)
+            future.add_done_callback(lambda _future: _job_slots.release())
+    status = str(job_document.get("status") or "queued")
+    return {
+        "job_id": job_id,
+        "type": job_type,
+        "status": "queued" if retried else status,
+        "status_url": f"/analysis-jobs/{job_id}",
+        "retried": retried,
+    }
 
 
 @router.post("/analysis-jobs/{job_id}/cancel")

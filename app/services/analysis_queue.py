@@ -156,3 +156,36 @@ def cancel(db, job_id, owner):
         row.document = {**row.document, "status": "cancelled"}
     db.commit()
     return {"job_id": row.id, "status": "cancel_requested" if row.status == "running" else row.status}
+
+
+def retry_failed(db, job_id, owner):
+    """Requeue one transiently failed job, preserving its id and pinned payload."""
+    row = db.query(AnalysisJob).filter_by(id=job_id, owner=owner).with_for_update().first()
+    if row is None:
+        raise HTTPException(404, "Job not found")
+    if row.status in {"queued", "running"}:
+        return row, False
+    if row.status == "succeeded":
+        return row, False
+    if row.status != "failed":
+        raise HTTPException(409, "Only failed analysis jobs can be retried")
+    status_code = int((row.document or {}).get("status_code") or 500)
+    if status_code not in {408, 425, 429} and status_code < 500:
+        raise HTTPException(409, "This failure needs its input or configuration corrected before retrying")
+
+    now = time.time()
+    document = dict(row.document or {})
+    for key in ("error", "status_code", "finished_at", "result"):
+        document.pop(key, None)
+    document.update({"job_id": row.id, "type": row.kind, "status": "queued", "updated_at": now})
+    row.status = "queued"
+    row.attempts = 0
+    row.cancel_requested = False
+    row.lease_owner = None
+    row.lease_expires_at = None
+    row.heartbeat_at = None
+    row.document = document
+    row.updated_at = now
+    db.commit()
+    db.refresh(row)
+    return row, True
