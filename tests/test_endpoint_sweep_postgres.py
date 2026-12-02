@@ -24,7 +24,7 @@ import sqlalchemy as sa
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import sessionmaker
 
-from tests.pg_support import migrated_database
+from tests.pg_support import disable_rate_limits, migrated_database
 
 ADMIN_URL = os.environ.get("MIGRATION_TEST_ADMIN_URL")
 pytestmark = pytest.mark.skipif(not ADMIN_URL, reason="MIGRATION_TEST_ADMIN_URL not set")
@@ -73,6 +73,7 @@ def app_client(database_url, monkeypatch):
     from app.db import session as session_module
     from app.main import app
 
+    disable_rate_limits(monkeypatch)
     engine = sa.create_engine(database_url)
     maker = sessionmaker(bind=engine, autoflush=False)
 

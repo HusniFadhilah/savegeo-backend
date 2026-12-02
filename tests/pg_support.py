@@ -34,3 +34,13 @@ def migrated_database(prefix: str) -> Iterator[str]:
         with admin.connect() as conn:
             conn.execute(sa.text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
         admin.dispose()
+
+
+def disable_rate_limits(monkeypatch) -> None:
+    """Stop the per-IP limiter for a sweep; it would otherwise fill the shared window and 429 later tests."""
+    from app.core.config import get_settings
+
+    settings = get_settings()
+    for name in ("rate_limit_requests_per_minute", "rate_limit_region_requests_per_minute",
+                 "rate_limit_map_tiles_per_minute"):
+        monkeypatch.setattr(settings, name, 0)

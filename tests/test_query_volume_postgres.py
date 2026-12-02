@@ -23,7 +23,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import event
 from sqlalchemy.orm import sessionmaker
 
-from tests.pg_support import migrated_database
+from tests.pg_support import disable_rate_limits, migrated_database
 
 ADMIN_URL = os.environ.get("MIGRATION_TEST_ADMIN_URL")
 pytestmark = pytest.mark.skipif(not ADMIN_URL, reason="MIGRATION_TEST_ADMIN_URL not set")
@@ -47,6 +47,22 @@ SEEDS = {
         "FROM generate_series(1, :n) g"
     ),
     "roles": "INSERT INTO roles (name, is_viewer) SELECT 'vol_role_' || g, false FROM generate_series(1, :n) g",
+    "organizations": (
+        "INSERT INTO organizations (id, name, created_by) "
+        "SELECT 'org-' || g, 'Organisasi ' || g, 'admin:1' FROM generate_series(1, :n) g"
+    ),
+    "organization_members": (
+        "INSERT INTO organization_members (id, organization_id, principal_type, principal_id, role) "
+        "SELECT 'om-' || g, 'org-' || g, 'admin', 1, 'owner' FROM generate_series(1, :n) g"
+    ),
+    "dmrv_projects": (
+        "INSERT INTO dmrv_projects (id, name, activity_type, status, revision, organization_id) "
+        "SELECT 'prj-' || g, 'Proyek ' || g, 'arr', 'draft', 1, 'org-' || g FROM generate_series(1, :n) g"
+    ),
+    "dmrv_project_members": (
+        "INSERT INTO dmrv_project_members (project_id, principal_type, principal_id, role, added_by) "
+        "SELECT 'prj-' || g, 'admin', 1, 'owner', 'admin:1' FROM generate_series(1, :n) g"
+    ),
     "disaster_events": (
         "INSERT INTO disaster_events (name, disaster_type, status, is_public, year, event_date) "
         "SELECT 'Event ' || g, 'flood', 'published', true, 2020 + (g % 6), "
@@ -61,6 +77,8 @@ ENDPOINTS = [
     ("/api/admin/models", "models", "uploaded_models", ""),
     ("/api/admin/roles", "roles", "roles", ""),
     ("/api/disasters", None, "disaster_events", ""),
+    ("/api/organizations", None, "organizations", ""),
+    ("/api/dmrv/projects", None, "dmrv_projects", ""),
 ]
 
 
@@ -94,7 +112,8 @@ class _Statements:
 
 
 @pytest.fixture()
-def client(volume_db):
+def client(volume_db, monkeypatch):
+    disable_rate_limits(monkeypatch)
     from app.core import security
     from app.db.models.admin_user import AdminUser
     from app.db.session import get_db

@@ -11,7 +11,7 @@ import json
 import uuid
 from typing import Any, cast
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -114,6 +114,30 @@ def create_project(
         db.rollback()
         raise
     return out, False
+
+
+def list_projects_page(
+    db: Session, principal: Principal, *, limit: int, offset: int,
+) -> tuple[list[ProjectOut], int]:
+    """One window of the principal's visible projects and the total, paged in SQL (finding C-7).
+
+    Visibility matches :func:`app.services.organizations.filter_projects`: a project with an
+    organization is listed only to an active member of that organization.
+    """
+    from app.db.models.organization import OrganizationMember
+
+    allowed_organizations = select(OrganizationMember.organization_id).where(
+        OrganizationMember.principal_type == principal.type, OrganizationMember.principal_id == principal.id,
+        OrganizationMember.is_active.is_(True))
+    stmt = (
+        select(DmrvProject, ProjectMember.role)
+        .join(ProjectMember, ProjectMember.project_id == DmrvProject.id)
+        .where(ProjectMember.principal_type == principal.type, ProjectMember.principal_id == principal.id,
+               or_(DmrvProject.organization_id.is_(None), DmrvProject.organization_id.in_(allowed_organizations)))
+    )
+    total = int(db.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
+    rows = db.execute(stmt.order_by(DmrvProject.created_at.desc(), DmrvProject.id).offset(offset).limit(limit)).all()
+    return [_project_out(project, role) for project, role in rows], total
 
 
 def list_projects(db: Session, principal: Principal) -> list[ProjectOut]:
