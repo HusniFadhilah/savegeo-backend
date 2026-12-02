@@ -162,8 +162,7 @@ published wildfire event. Importing data does not publish a Draft event.
 
 Licensed Chloris stock rasters for 2024/2025 are supported through dated COG URLs
 or a reporting unit's downloads index. The year picker reflects actual available
-rasters; the public fallback remains 2003–2019. See [CHLORIS.md](CHLORIS.md) for
-configuration, raster units, authenticated tiles, and availability diagnostics.
+rasters; the public fallback remains 2003-2019.
 # Versi dan rilis
 
 Versi pada `pyproject.toml` adalah versi produk yang dirilis bersama frontend. Gunakan SemVer: MAJOR untuk perubahan tidak kompatibel, MINOR untuk kemampuan baru yang kompatibel, dan PATCH untuk perbaikan yang kompatibel. `1.1.0` merupakan baseline terkoordinasi pertama setelah `1.0.0`; nomor build sebelumnya bukan nomor versi rilis.

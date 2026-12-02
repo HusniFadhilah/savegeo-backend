@@ -185,11 +185,32 @@ def _training_sample_plan(is_detritus, area, sample_count):
     return (max(sample_count, 10000) if use_land_geometry else sample_count), use_land_geometry
 
 
+def _training_sample_scale(meta):
+    """Keep sparse GEDI L4A footprints visible to the training sampler."""
+    native_scale = max(1, int(meta["resolution"]))
+    if meta.get("key") == "GEDI_L4A_MONTHLY":
+        return native_scale
+    return max(300, native_scale)
+
+
+def _mask_pool_prediction(predicted, *, is_detritus, roi, analysis_year):
+    """Mask by usable inputs, not sparse training-reference footprints."""
+    if is_detritus:
+        return predicted.updateMask(_detritus_prediction_mask(roi, analysis_year))
+    # classify() already carries the predictor masks. reference.mask() would
+    # shrink a wall-to-wall map back to GEDI's sparse training observations.
+    return predicted
+
+
+def _rf_large_aoi_is_restricted(area_km2, *, allow_large, target_pool):
+    return area_km2 > 100000 and not allow_large and target_pool != "aboveground_biomass_carbon"
+
+
 def _random_forest(reference, roi, meta, model, analysis_year, *, allow_large=False, cached_model_info=None):
     # Bounded regional fitting keeps global-load requests separate from model calibration.
     region = roi.bounds(maxError=100).buffer(20000, maxError=100).bounds(maxError=100)
     area = region.area(maxError=100).divide(1e6).getInfo()
-    if area > 100000 and not allow_large:
+    if _rf_large_aoi_is_restricted(area, allow_large=allow_large, target_pool=meta.get("target_pool")):
         raise AnalysisError("Model RF BGB/SOC mendukung AOI regional hingga 100.000 km² termasuk buffer. Kecilkan AOI atau muat raster referensi langsung.", 422)
     reference_year = meta.get("selection_year") or (meta.get("year") if isinstance(meta.get("year"), int) else 2020)
     is_detritus = meta.get("target_pool") in {"litter_carbon", "deadwood_carbon"}
@@ -198,9 +219,9 @@ def _random_forest(reference, roi, meta, model, analysis_year, *, allow_large=Fa
         training_predictors if analysis_year == reference_year else _landsat_predictors(region, analysis_year, fill_gaps=is_detritus)
     )
     feature_names = ["blue", "green", "red", "nir", "swir1", "swir2", "ndvi", "ndmi", "elevation", "slope"]
-    # Sample at no finer than 300 m, including 30 m modeled references. This
-    # does not turn coarse soil/root training labels into field measurements.
-    sample_scale = max(300, int(meta["resolution"]))
+    # Keep sparse GEDI L4A footprints visible; sample coarse references at a
+    # bounded 300 m grid without treating them as field measurements.
+    sample_scale = _training_sample_scale(meta)
     lonlat = ee.Image.pixelLonLat()
     block = lonlat.select("longitude").divide(0.05).floor().add(lonlat.select("latitude").divide(0.05).floor().multiply(7)).abs().mod(5).rename("holdout")
     sample_count = max(1600, min(20000, int(model.get("metadata_json", {}).get("rf_samples", 1600))))
@@ -222,8 +243,8 @@ def _random_forest(reference, roi, meta, model, analysis_year, *, allow_large=Fa
             raise AnalysisError("Piksel referensi/kovariat valid terlalu sedikit untuk kalibrasi RF dan spatial holdout. Pilih AOI daratan lebih luas atau mode referensi.", 422)
     classifier = ee.Classifier.smileRandomForest(numberOfTrees=60, minLeafPopulation=5, bagFraction=0.7, seed=42).setOutputMode("REGRESSION").train(train, "agb", feature_names)
     predicted = prediction_predictors.classify(classifier, "agb").max(0)
-    predicted = predicted.updateMask(
-        _detritus_prediction_mask(roi, analysis_year) if is_detritus else reference.mask()
+    predicted = _mask_pool_prediction(
+        predicted, is_detritus=is_detritus, roi=roi, analysis_year=analysis_year
     )
     if cached_metrics:
         metrics = cached_metrics
@@ -372,7 +393,7 @@ def analyze_carbon_pool(db, data):
     )
     map_resolution_mode = "reference" if not model or configured_map_resolution == "reference" else "configured"
     simple_baseline = bool(data.get("simple_mode") and not model)
-    if data.get("simple_mode"):
+    if not data.get("load_only"):
         bounds_area = calculation_roi.bounds(maxError=100).area(maxError=100).getInfo()
         scale = summary_scale(scale, bounds_area, defaults["max_pixels"])
     annual_identity = None

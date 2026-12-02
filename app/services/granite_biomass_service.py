@@ -50,7 +50,7 @@ MODEL_BANDS = ("BLUE", "GREEN", "RED", "NIR_NARROW", "SWIR_1", "SWIR_2")
 PREDICT_DATASET_BANDS = ["-1", *MODEL_BANDS, "-1", "-1", "-1", "-1"]
 CARBON_FRACTION = 0.47
 MODEL_SCALE_M = 30
-MAX_AOI_AREA_HA = 25_000  # 250 km²; keeps EE transfer and local inference bounded.
+GRANITE_SINGLE_RASTER_AREA_LIMIT_HA = 25_000  # Larger AOIs use queued chunked inference.
 MAX_RASTER_PIXELS = 300_000
 MAX_DOWNLOAD_BYTES = 30 * 1024 * 1024
 MAX_MODEL_CHECKPOINT_BYTES = 400 * 1024 * 1024
@@ -243,6 +243,20 @@ def _analysis_period(data: dict[str, Any]) -> tuple[int, int, int, str, str]:
     else:
         end_date = f"{year}-{end_month + 1:02d}-01"
     return year, start_month, end_month, start_date, end_date
+
+
+def _granite_requires_batch(aoi, area_ha: float) -> bool:
+    """Batch large AOIs and small, widely separated geometries by raster envelope size."""
+    if area_ha > GRANITE_SINGLE_RASTER_AREA_LIMIT_HA:
+        return True
+    try:
+        envelope_area_ha = geometry_area_ha(aoi.bounds(maxError=100))
+    except Exception as exc:  # noqa: BLE001 - direct analysis can still report the provider error.
+        logger.debug("IBM Granite AOI envelope size could not be estimated (%s)", type(exc).__name__)
+        return False
+    envelope_pixels = float(envelope_area_ha) * 10_000 / (MODEL_SCALE_M**2)
+    # Leave headroom below the per-raster limit for projection and edge pixels.
+    return envelope_pixels > MAX_RASTER_PIXELS * 0.8
 
 
 def _hls_composite(aoi, start_date: str, end_date: str):
@@ -965,7 +979,7 @@ def _analyze_granite_large_aoi(
     job_id = data.get("_analysis_job_id")
     if not isinstance(job_id, str):
         raise AnalysisError(
-            "AOI IBM Granite di atas 250 km² harus dijalankan melalui antrean pekerjaan analisis.",
+            "AOI IBM Granite yang perlu dibagi menjadi beberapa raster harus dijalankan melalui antrean pekerjaan analisis.",
             413,
         )
     directory = _granite_batch_directory(job_id)
@@ -1178,7 +1192,7 @@ def analyze_granite_biomass(db: Session, data: dict[str, Any]) -> dict[str, Any]
         # optional runtime must not spend provider quota before failing locally.
         raise AnalysisError("Model IBM Granite belum diaktifkan atau runtime/checkpoint belum lengkap di server.", 503)
     started = time.perf_counter()
-    if original_area_ha > MAX_AOI_AREA_HA:
+    if _granite_requires_batch(aoi, original_area_ha):
         return _analyze_granite_large_aoi(
             db,
             data,

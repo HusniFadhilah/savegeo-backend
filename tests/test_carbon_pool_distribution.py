@@ -30,7 +30,8 @@ def test_fallback_uses_actual_sample_values_including_constant_zero_raster():
 
 @pytest.mark.parametrize("dataset,pool", [("ORNL_BGB", "belowground_biomass_carbon"),
                                          ("SOILGRIDS_OCS_0_30CM", "soil_organic_carbon")])
-def test_simple_pool_response_and_saved_summary_include_distribution(dataset, pool):
+@pytest.mark.parametrize("simple_mode", [True, False])
+def test_pool_response_uses_adaptive_summary_scale_and_saved_distribution(dataset, pool, simple_mode):
     model = {"name": "national_pool", "version": "1", "algorithm": "RF", "description": "annual",
              "metadata_json": {"method": "saved_reference_ensemble", "compatible_reference_datasets": [dataset]}}
     meta = {"year": 2020, "resolution": 250, "unit": "Mg C/ha", "target_pool": pool,
@@ -46,9 +47,9 @@ def test_simple_pool_response_and_saved_summary_include_distribution(dataset, po
     image.reduceRegion.return_value.set.return_value.getInfo.return_value = raw
     image.getMapId.return_value = {"tile_fetcher": type("Tile", (), {"url_format": "fresh-map"})()}
     roi = MagicMock()
-    roi.bounds.return_value.area.return_value.getInfo.return_value = 1e8
+    roi.bounds.return_value.area.return_value.getInfo.return_value = 9e12
     data = {"aoi": {"west": 110, "south": -3, "east": 111, "north": -2}, "year": 2026,
-            "dataset_year": 2020, "reference_dataset": dataset, "model_name": model["name"], "simple_mode": True}
+            "dataset_year": 2020, "reference_dataset": dataset, "model_name": model["name"], "simple_mode": simple_mode}
     with patch.object(service, "ee") as ee, patch.object(service, "_geometry", return_value=roi), \
          patch.object(service, "get_dataset_meta", return_value=deepcopy(meta)), \
          patch.object(service, "load_carbon_reference_ee", return_value=image), \
@@ -65,4 +66,6 @@ def test_simple_pool_response_and_saved_summary_include_distribution(dataset, po
     assert stats["percentiles"]["median"] == 10
     assert result["area_info"]["total_carbon_tons"] == 1000
     assert result["data_quality"]["valid_pixel_pct"] == 80
+    assert result["model_info"]["summary_scale_m"] == 3000
+    assert image.reduceRegion.call_args.kwargs["scale"] == 3000
     assert save.call_args.args[-1]["statistics"] == stats

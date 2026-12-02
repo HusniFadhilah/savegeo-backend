@@ -21,6 +21,7 @@ venv/
 
 # Generated reports / temp uploads
 docs/
+/examples/
 var/
 tmp/
 *.docx

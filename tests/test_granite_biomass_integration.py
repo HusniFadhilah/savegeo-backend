@@ -186,6 +186,37 @@ def test_granite_period_and_prediction_output_validation():
     assert result.shape == (4, 5)
 
 
+def test_granite_routes_large_aoi_to_queued_batches(monkeypatch):
+    aoi = object()
+    monkeypatch.setattr(granite_biomass_service, "geometry_area_ha", lambda _aoi: pytest.fail("large AOI needs no envelope lookup"))
+
+    assert granite_biomass_service._granite_requires_batch(
+        aoi, granite_biomass_service.GRANITE_SINGLE_RASTER_AREA_LIMIT_HA + 1
+    )
+
+
+def test_granite_batches_small_but_wide_aoi_envelopes(monkeypatch):
+    class Geometry:
+        def bounds(self, **_kwargs):
+            return self
+
+    aoi = Geometry()
+    # 25,000 ha at 30 m covers about 278,000 pixels, above the safe single-raster budget.
+    monkeypatch.setattr(granite_biomass_service, "geometry_area_ha", lambda _aoi: 25_000)
+
+    assert granite_biomass_service._granite_requires_batch(aoi, 100)
+
+
+def test_granite_keeps_compact_small_aoi_on_single_raster(monkeypatch):
+    class Geometry:
+        def bounds(self, **_kwargs):
+            return self
+
+    monkeypatch.setattr(granite_biomass_service, "geometry_area_ha", lambda _aoi: 100)
+
+    assert not granite_biomass_service._granite_requires_batch(Geometry(), 50)
+
+
 def test_incomplete_granite_runtime_fails_before_earth_engine_export(monkeypatch):
     monkeypatch.setattr(granite_biomass_service, "create_geometry_from_payload", lambda _aoi: object())
     monkeypatch.setattr(granite_biomass_service, "geometry_area_ha", lambda _aoi: 0.04)
