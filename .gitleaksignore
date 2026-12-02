@@ -11,3 +11,5 @@ e5d28d32c5ae46d2dda54085d13c3daec8de2073:app/services/dmrv/methodology.py:generi
 # Reviewed false positives: fake canary values in tests (2026-12-02), not credentials.
 09024cc76b3ba3a81c1f9a07696bdebc6edf72bb:tests/test_logging_security.py:generic-api-key:55
 09024cc76b3ba3a81c1f9a07696bdebc6edf72bb:tests/test_provider_health.py:generic-api-key:12
+# Reviewed false positive: public GEDI dataset key in a test assertion, not a credential (2026-12-02).
+e890237d30bbd3f502311c77c7122102eaddee89:tests/test_carbon_pool_predictors.py:generic-api-key:17

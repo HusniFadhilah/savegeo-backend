@@ -11,6 +11,7 @@ from app.services.dmrv.field_metrics import DEFAULT_CARBON_FRACTION, plot_densit
 DATASET = Path(__file__).parents[1] / "examples" / "dmrv" / "pt_dahana_subang_field_inventory.csv"
 
 
+@pytest.mark.skipif(not DATASET.is_file(), reason="the PT Dahana inventory is kept outside the repository (/examples is not tracked)")
 def test_approved_dahana_calibration_reference_has_ten_complete_measured_area_plots():
     headers, rows = read_table(DATASET.name, DATASET.read_bytes())
     report = validate_rows(rows, suggest_mapping(headers), ImportOptions(height_unit="m"))
