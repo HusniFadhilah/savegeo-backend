@@ -36,11 +36,15 @@ def _is_rate_limited(exc: Exception) -> bool:
 
 def _is_transient_upstream_error(exc: Exception) -> bool:
     """Recognize temporary EE/API outages without retrying invalid requests."""
-    status = getattr(exc, "status_code", None) or getattr(exc, "status", None)
-    try:
-        status = int(status)
-    except (TypeError, ValueError):
-        status = None
+    raw_status: object = getattr(exc, "status_code", None) or getattr(exc, "status", None)
+    status: int | None = None
+    if isinstance(raw_status, int):
+        status = raw_status
+    elif isinstance(raw_status, str):
+        try:
+            status = int(raw_status)
+        except ValueError:
+            pass
     if status in _RETRYABLE_STATUS_CODES:
         return True
     code = str(getattr(exc, "code", "")).lower()
