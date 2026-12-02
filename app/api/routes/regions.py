@@ -337,13 +337,13 @@ def _normalize_or_fallback_geometry(region: dict, endpoint: str, code: str) -> d
 
 
 def _admin_polygon_fallback(endpoint: str, code: str) -> dict | None:
-    if endpoint == "city":
-        return _fallback_city_geometry(code)
-    if endpoint == "district":
-        return _fallback_district_geometry(code)
-    if endpoint == "village":
-        return _fallback_village_geometry(code)
-    return None
+    resolvers = {"city": _fallback_city_geometry, "district": _fallback_district_geometry,
+                 "village": _fallback_village_geometry}
+    resolver = resolvers.get(endpoint)
+    geometry = resolver(code) if resolver else None
+    if geometry:
+        observability.record_fallback("region_boundary", f"checked_{endpoint}_polygon")
+    return geometry
 
 
 def _base_url() -> str:

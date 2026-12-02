@@ -101,6 +101,9 @@ def main() -> int:
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
+    from app.core import telemetry
+
+    telemetry.bootstrap("savegeo-green-rankings")
     signal.signal(signal.SIGTERM, _handle_stop)
     signal.signal(signal.SIGINT, _handle_stop)
     ROOT.mkdir(parents=True, exist_ok=True)

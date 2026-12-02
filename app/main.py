@@ -32,7 +32,7 @@ from app.api.router import api_router
 from app.services.dmrv.errors import register_dmrv_error_handler
 from app.core.config import get_settings
 from app.core.logging_security import install_secret_redaction
-from app.core.observability import configure_logging
+from app.core import telemetry
 from app.core.version import get_product_version
 from app.core.cors import setup_cors
 from app.core.http import SecurityHeadersMiddleware, problem_instance
@@ -43,7 +43,7 @@ from app.services.arcgis_service import configure_arcgis_from_db
 
 logging.basicConfig(level=logging.INFO)
 install_secret_redaction()
-configure_logging()
+telemetry.bootstrap("savegeo-api")
 logger = logging.getLogger(__name__)
 
 

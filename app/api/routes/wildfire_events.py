@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from fastapi.responses import FileResponse
-from app.core.pagination import PageWindow, page_window, paginate_list
+from app.core.pagination import PageWindow, page_window, paginate_list, set_page_headers
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
@@ -412,6 +412,32 @@ def _stored_wildfire_data(
     )
 
 
+def _hotspot_counts(db: Session, event_ids: list[int]) -> dict[int, tuple[int, int]]:
+    """Published hotspot and high-confidence counts for a page of events, in two queries."""
+    if not event_ids:
+        return {}
+    confidence = func.lower(func.coalesce(
+        WildfireHotspot.stats["confidence_category"].as_string(),
+        WildfireHotspot.stats["confidence_label"].as_string(),
+    ))
+    counts = {
+        event_id: (int(total), int(high))
+        for event_id, total, high in db.execute(
+            select(WildfireHotspot.event_id, func.count(), func.count().filter(confidence == "high"))
+            .where(WildfireHotspot.event_id.in_(event_ids), WildfireHotspot.is_published.is_(True))
+            .group_by(WildfireHotspot.event_id)
+        )
+    }
+    missing = [event_id for event_id in event_ids if counts.get(event_id, (0, 0))[0] == 0]
+    if missing:
+        for event_id, total in db.execute(
+            select(Hotspot.event_id, func.count()).where(Hotspot.event_id.in_(missing), Hotspot.is_published.is_(True))
+            .group_by(Hotspot.event_id)
+        ):
+            counts[event_id] = (int(total), counts.get(event_id, (0, 0))[1])
+    return counts
+
+
 @router.get("/events")
 def list_wildfire_events(
     response: Response,
@@ -434,18 +460,27 @@ def list_wildfire_events(
         stmt = stmt.where(DisasterEvent.year == year)
     if severity:
         stmt = stmt.where(DisasterEvent.severity == severity)
-    events = list(db.execute(stmt).scalars())
     if search:
-        events = [event for event in events if search.lower() in event.name.lower()]
-    if province:
-        events = [event for event in events if province in (event.province or [])]
-    # Order and slice before the per-event hotspot queries so one request never
-    # touches more than one page of events. "hotspots" ordering needs every count.
-    total_events = len(events)
-    if sort != "hotspots":
-        events = sorted(events, key=lambda event: str(event.updated_at), reverse=True)
-        events = paginate_list(events, window, response)
-    items = []
+        stmt = stmt.where(func.lower(DisasterEvent.name).contains(search.lower(), autoescape=True))
+    if sort != "hotspots" and not province:
+        # Page in SQL: one count and one window, so a request reads at most one page
+        # of events however many are stored (finding C-7).
+        total_events = int(db.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0)
+        events = list(db.execute(
+            stmt.order_by(DisasterEvent.updated_at.desc(), DisasterEvent.id.desc())
+            .offset(window.offset).limit(window.limit)
+        ).scalars())
+        set_page_headers(response, total_events, window, len(events))
+    else:
+        # ``province`` is a JSON list and "hotspots" ordering needs every count, so
+        # these two shapes still read the filtered set before slicing.
+        events = list(db.execute(stmt).scalars())
+        if province:
+            events = [event for event in events if province in (event.province or [])]
+        total_events = len(events)
+        if sort != "hotspots":
+            events = sorted(events, key=lambda event: str(event.updated_at), reverse=True)
+            events = paginate_list(events, window, response)
     for event in events:
         # Keep the catalog endpoint quick; a public detail request refreshes
         # stale observations for its selected region.
@@ -456,20 +491,10 @@ def list_wildfire_events(
                 # The persisted cache remains readable when NASA FIRMS is
                 # temporarily unavailable.
                 pass
-        confidence = func.lower(func.coalesce(
-            WildfireHotspot.stats["confidence_category"].as_string(),
-            WildfireHotspot.stats["confidence_label"].as_string(),
-        ))
-        count, high_confidence_count = db.execute(
-            select(func.count(), func.count().filter(confidence == "high")).where(
-                WildfireHotspot.event_id == event.id,
-                WildfireHotspot.is_published.is_(True),
-            )
-        ).one()
-        if count == 0:
-            count = db.execute(select(func.count()).select_from(Hotspot).where(
-                Hotspot.event_id == event.id, Hotspot.is_published.is_(True)
-            )).scalar_one()
+    hotspot_counts = _hotspot_counts(db, [event.id for event in events])
+    items = []
+    for event in events:
+        count, high_confidence_count = hotspot_counts.get(event.id, (0, 0))
         data = event.to_dict()
         data["official_reports"] = OFFICIAL_REPORTS.get(event.slug or "", [])
         burned_area = _published_burned_area(db, event)

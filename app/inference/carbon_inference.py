@@ -14,6 +14,7 @@ from typing import ClassVar
 import ee
 import numpy as np
 
+from app.core import observability
 from app.inference.carbon_model import CarbonEstimationModel
 from app.inference.model_registry import ModelRegistry
 from app.services.gee_common import (
@@ -228,6 +229,7 @@ class CarbonInferenceEngine:
                 if fallback <= cloud_threshold:
                     continue
                 actual_cloud_threshold = fallback
+                observability.record_fallback("sentinel2_composite", "relaxed_cloud_threshold")
                 collection = _build_collection(actual_cloud_threshold)
                 size = collection.size().getInfo()
                 logger.info(f"Fallback cloud_threshold={fallback}: found {size} images")
@@ -357,6 +359,8 @@ class CarbonInferenceEngine:
                 )
                 composite = composite.unmask(wide_composite)
                 self.last_gap_filled = self.last_valid_pixel_pct is not None and self.last_valid_pixel_pct < 99.5
+                if self.last_gap_filled:
+                    observability.record_fallback("sentinel2_composite", "gap_fill_wider_window")
         except Exception as e:  # noqa: BLE001
             logger.warning(f"Gap-fill composite failed, keeping primary composite as-is: {e}")
 

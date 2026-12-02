@@ -20,7 +20,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
 from fastapi import HTTPException
 
-from app.core import observability
+from app.core import observability, tracing
 from app.core.config import Settings
 from app.core.client_ip import get_client_ip
 from app.core.problem import status_code_name
@@ -180,7 +180,12 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         trace_token = observability.trace_id_var.set(trace_id)
         started = time.perf_counter()
         try:
-            return await self._dispatch(request, call_next, request_id, trace_id, started)
+            with tracing.span(f"HTTP {request.method}", "server", {"http.method": request.method}) as span:
+                response = await self._dispatch(request, call_next, request_id, trace_id, started)
+                span["http.route"] = self._route_label(request, request.scope.get("route"))
+                span["http.status_code"] = response.status_code
+                span["error"] = response.status_code >= 500
+                return response
         finally:
             observability.request_id_var.reset(id_token)
             observability.trace_id_var.reset(trace_token)

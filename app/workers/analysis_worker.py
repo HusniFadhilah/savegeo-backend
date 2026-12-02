@@ -75,6 +75,9 @@ def run_one(stopping, *, timeout=900):
 
 def main():
     logging.basicConfig(level=logging.INFO)
+    from app.core import telemetry
+
+    telemetry.bootstrap("savegeo-analysis-worker")
     stopping = threading.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stopping.set())
