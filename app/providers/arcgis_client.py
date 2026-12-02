@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlparse
 
+from app.core import logging_security
 from app.core.public_http import public_http as requests
 
 logger = logging.getLogger(__name__)
@@ -57,6 +58,7 @@ class ArcGISClient:
         self._auth_mode = os.getenv("ARCGIS_AUTH_MODE", "none").lower()
         self._api_key = os.getenv("ARCGIS_API_KEY", "")
         self._timeout = int(os.getenv("ARCGIS_REQUEST_TIMEOUT", "30"))
+        logging_security.register_secret(self._api_key)
 
     def configure(
         self,
@@ -73,6 +75,7 @@ class ArcGISClient:
         self._auth_mode = auth_mode.lower()
         self._api_key = api_key
         self._timeout = int(timeout)
+        logging_security.register_secret(api_key)  # removed from log lines by value (finding M-3)
 
     # ── Public interface ─────────────────────────────────────────────────
 
