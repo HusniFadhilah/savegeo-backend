@@ -38,6 +38,7 @@
     "future_date_range_end",
     "future_valid_time",
     "insufficient_independent_samples",
+    "insufficient_reference_training_samples",
     "insufficient_training_groups",
     "invalid_aoi",
     "invalid_archive",
