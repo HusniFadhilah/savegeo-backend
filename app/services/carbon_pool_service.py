@@ -240,7 +240,11 @@ def _random_forest(reference, roi, meta, model, analysis_year, *, allow_large=Fa
     else:
         counts = ee.Dictionary({"training": train.size(), "validation": valid.size()}).getInfo()
         if counts["training"] < 60 or counts["validation"] < 20:
-            raise AnalysisError("Piksel referensi/kovariat valid terlalu sedikit untuk kalibrasi RF dan spatial holdout. Pilih AOI daratan lebih luas atau mode referensi.", 422)
+            raise AnalysisError(
+                "Piksel referensi/kovariat valid terlalu sedikit untuk kalibrasi RF dan spatial holdout. Pilih AOI daratan lebih luas atau mode referensi.",
+                422,
+                extra={"code": "insufficient_reference_training_samples"},
+            )
     classifier = ee.Classifier.smileRandomForest(numberOfTrees=60, minLeafPopulation=5, bagFraction=0.7, seed=42).setOutputMode("REGRESSION").train(train, "agb", feature_names)
     predicted = prediction_predictors.classify(classifier, "agb").max(0)
     predicted = _mask_pool_prediction(
@@ -322,6 +326,14 @@ def _reference_support_scale(meta, extras, model):
     return int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value > 0 else None
 
 
+def _can_use_detritus_reference_fallback(dataset_key, error):
+    return (
+        dataset_key in {"TROPICAL_LITTER_REFERENCE", "TROPICAL_DEADWOOD_REFERENCE"}
+        and isinstance(error, AnalysisError)
+        and error.extra.get("code") == "insufficient_reference_training_samples"
+    )
+
+
 def build_pool_export_image(db, data, roi):
     """Use the same pool model and reference semantics as the analysis map."""
     key = data["reference_dataset"]
@@ -345,8 +357,13 @@ def build_pool_export_image(db, data, roi):
         return soilgrids_stock_image(meta["depth_cm"], ee)
     if method == "ipcc_root_to_shoot":
         return _ipcc_image(meta, model, roi)
-    image, _ = _random_forest(reference, roi, meta, model, int(data["year"]),
-                              allow_large=bool(data.get("simple_mode")))
+    try:
+        image, _ = _random_forest(reference, roi, meta, model, int(data["year"]),
+                                  allow_large=bool(data.get("simple_mode")))
+    except AnalysisError as exc:
+        if _can_use_detritus_reference_fallback(key, exc):
+            return reference
+        raise
     return image
 
 
@@ -416,9 +433,36 @@ def analyze_carbon_pool(db, data):
         elif method == "ipcc_root_to_shoot":
             image = _ipcc_image(meta, model, calculation_roi)
         else:
-            image, extras = _random_forest(reference, calculation_roi, meta, model, analysis_year,
-                                           allow_large=bool(data.get("simple_mode")),
-                                           cached_model_info=cached_model_info)
+            try:
+                image, extras = _random_forest(reference, calculation_roi, meta, model, analysis_year,
+                                               allow_large=bool(data.get("simple_mode")),
+                                               cached_model_info=cached_model_info)
+            except AnalysisError as exc:
+                if not _can_use_detritus_reference_fallback(key, exc):
+                    raise
+                logger.info(
+                    "Using proxy reference fallback for %s because the AOI has too few training samples",
+                    key,
+                )
+                extras = {
+                    "model_fallback": "reference_proxy",
+                    "fallback_model_name": model.get("name"),
+                    "fallback_reason": "Data latih AOI tidak cukup untuk RF dan spatial holdout.",
+                    "fallback_note": "Menampilkan raster proxy referensi 2010; nilai ini bukan hasil inferensi tahunan atau pengukuran lapangan.",
+                    "data_value_kind": "derived",
+                    "source_data_kind": "proxy_not_field_measurement",
+                }
+                image = reference
+                model = None
+                method = None
+                annual_model = False
+                analysis_year = source_year
+                annual_identity = None
+                saved_summary = None
+                cached_model_info = None
+                map_resolution_m = int(meta["resolution"])
+                map_resolution_mode = "reference"
+                simple_baseline = False
     pool_vis = defaults.get("carbon_pool_visualization", {}).get(pool_key, {})
     vis = {
         "min": pool_vis.get("min", meta.get("vis_min", defaults["carbon_vis_min"])),

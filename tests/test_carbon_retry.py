@@ -37,7 +37,49 @@ def test_persistent_disconnect_remains_an_error(monkeypatch):
     assert len(calls) == 3
 
 
-@pytest.mark.parametrize("error", [ValueError("invalid AOI"), requests.exceptions.SSLError("invalid certificate")])
+@pytest.mark.parametrize("message", [
+    "Earth Engine: 503 Service Unavailable",
+    "Earth Engine returned service error: 503",
+    "Upstream temporarily unavailable",
+    "DEADLINE_EXCEEDED",
+])
+def test_transient_earth_engine_errors_recover_inside_same_job(monkeypatch, message):
+    waits = []
+    monkeypatch.setattr(carbon_retry.time, "sleep", waits.append)
+    calls = []
+    result = {"tile_url": "https://tiles.example/{z}/{x}/{y}"}
+
+    def compute():
+        calls.append(1)
+        if len(calls) < 3:
+            raise RuntimeError(message)
+        return result
+
+    assert carbon_retry.run_carbon_with_retry(compute, job_id="same-job") is result
+    assert len(calls) == 3
+    assert waits == [2, 5]
+
+
+def test_rate_limit_keeps_longer_backoff(monkeypatch):
+    waits = []
+    monkeypatch.setattr(carbon_retry.time, "sleep", waits.append)
+    calls = []
+
+    def compute():
+        calls.append(1)
+        if len(calls) < 3:
+            raise RuntimeError("429 Too Many Requests")
+        return "done"
+
+    assert carbon_retry.run_carbon_with_retry(compute, job_id="same-job") == "done"
+    assert waits == [5, 15]
+
+
+@pytest.mark.parametrize("error", [
+    ValueError("invalid AOI"),
+    ValueError("buffer radius is 500 metres"),
+    requests.exceptions.SSLError("invalid certificate"),
+])
 def test_input_and_certificate_errors_are_not_retried(error):
     calls = []
 
