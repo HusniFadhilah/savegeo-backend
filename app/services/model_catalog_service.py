@@ -103,3 +103,59 @@ def list_models(
 
 def get_carbon_model(name: str, db: Session) -> dict[str, Any] | None:
     return next((model for model in list_carbon_models(db) if model.get("name") == name), None)
+
+
+REGISTRY_FIELDS = (
+    "key", "display_name", "model_type", "algorithm", "origin", "lifecycle_state", "is_active", "is_default",
+    "format", "artifact_sha256", "compatible_datasets", "gee_deployable", "preliminary", "provider",
+)
+
+
+def _registry_entry(model: dict[str, Any], *, origin: str) -> dict[str, Any]:
+    """One normalized registry row; uploaded and reference models share exactly these fields."""
+    metadata = model.get("metadata_json") or {}
+    reference = origin == "reference"
+    return {
+        "key": model.get("name"),
+        "display_name": model.get("display_name") or model.get("name"),
+        "model_type": model.get("model_type"),
+        "algorithm": model.get("algorithm") or metadata.get("algorithm"),
+        "origin": origin,
+        # Reference models are shipped with the code and cannot be edited, reviewed, or deleted
+        # through the upload lifecycle, so they carry a fixed state instead of a mutable one.
+        "lifecycle_state": "reference" if reference else model.get("lifecycle_state"),
+        "is_active": True if reference else bool(model.get("is_active")),
+        "is_default": False if reference else bool(model.get("is_default")),
+        "format": metadata.get("format") or ("builtin" if metadata.get("builtin") else metadata.get("provider")),
+        "artifact_sha256": model.get("artifact_sha256") or metadata.get("artifact_sha256"),
+        "compatible_datasets": sorted(get_compatible_datasets(metadata)) if metadata else [],
+        "gee_deployable": bool(metadata.get("gee_deployable")),
+        "preliminary": bool(metadata.get("preliminary") or metadata.get("experimental")),
+        "provider": metadata.get("provider"),
+    }
+
+
+def unified_registry(db: Session, *, model_type: str | None = None) -> list[dict[str, Any]]:
+    """Every model the platform can run, uploaded or reference, in one schema (finding C-8).
+
+    Uploaded rows keep their lifecycle (experimental to active). Reference models (built-in
+    carbon methods, saved reference models, Granite) appear with ``origin="reference"`` so an
+    administrator sees the complete set in one place and a name can never exist twice.
+    """
+    query = db.query(UploadedModel)
+    if model_type:
+        query = query.filter_by(model_type=model_type)
+    entries = [_registry_entry({**row.to_dict_public(include_path=False), "artifact_sha256": row.artifact_sha256},
+                               origin="uploaded") for row in query.order_by(UploadedModel.id).all()]
+    taken = {entry["key"] for entry in entries}
+    if model_type in (None, "carbon"):
+        reference: list[dict[str, Any]] = []
+        granite = granite_biomass_model()
+        if granite:
+            reference.append(granite)
+        reference.extend(builtin_carbon_models(None, db=db, include_fallback=True))
+        for model in reference:
+            if model["name"] not in taken:
+                entries.append(_registry_entry(model, origin="reference"))
+                taken.add(model["name"])
+    return entries

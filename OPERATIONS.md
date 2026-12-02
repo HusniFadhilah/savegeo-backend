@@ -299,15 +299,30 @@ Configured custom land-cover classifier assets are now registered as immutable `
 (labelled by route template, never raw path), `savegeo_integration_calls_total`
 and `savegeo_integration_duration_seconds_sum` per integration, and
 `savegeo_fallback_total{integration,reason}` for every use of a degraded path
-(secondary AI provider, static AI reply, remote boundary layer, public Chloris
-tiles, Earth Engine credential failover). Each process writes a snapshot to
+(secondary AI provider, static AI reply, remote or checked boundary polygons,
+public Chloris tiles, Earth Engine credential failover, relaxed Sentinel-2 cloud
+threshold, wider-window gap fill). Every outbound HTTP call of the API and all workers is
+counted by `savegeo_outbound_requests_total{integration,outcome}` (outcome `ok`,
+`client_error`, `error`) with `savegeo_outbound_request_duration_seconds_{sum,count}`; the
+integration name is derived from the target host only (known provider aliases, otherwise the
+registrable domain, at most 64 names and then `external_other`), so integrations added later
+are covered without code changes (set `OUTBOUND_TELEMETRY=0` in `.env` to switch this off). Each process writes a snapshot to
 `METRICS_DIR` (`/app/var/metrics` in production) and the endpoint sums the fresh
 ones, so API and workers appear together.
 
 Every response carries a W3C `traceparent` header (an incoming valid one is
 honoured) and `X-Request-ID`; both ids are on each log line. Production sets
-`LOG_FORMAT=json` so logs are one JSON object per line. There is no external
-trace collector: correlation is by `trace_id`/`request_id` in the logs.
+`LOG_FORMAT=json` so logs are one JSON object per line.
+
+Central tracing is off until a collector exists. Set `OTEL_EXPORTER_OTLP_ENDPOINT` (an
+`http(s)` base URL; spans go to `<endpoint>/v1/traces` as OTLP/HTTP JSON), optionally
+`OTEL_EXPORTER_OTLP_HEADERS` (`key=value,...`, for example an API key) and `OTEL_SERVICE_NAME`,
+in the server `.env` and recreate the containers. Server spans carry the route template, method,
+and status; client spans carry only the integration name, method, and status. URLs, query strings,
+headers, bodies, and user ids are never exported. Export runs on a background thread with a
+bounded queue and cannot slow or fail a request; `savegeo_trace_spans_exported_total` and
+`savegeo_trace_spans_dropped_total{reason}` show whether the collector keeps up. Until an endpoint
+is configured, correlation is by `trace_id`/`request_id` in the logs.
 
 ### Credential inventory and secrets at rest (R-9)
 
@@ -329,3 +344,16 @@ Lists that grow with data accept `limit` (default 500, max 1000) and `offset`; t
 body shape is unchanged and `X-Total-Count`/`X-Next-Offset` carry the totals.
 After editing `app/core/problem.py`, run `python -m scripts.export_error_codes`
 and copy `app/core/error_codes.json` to the frontend `src/services/apiErrorCodes.json`.
+
+
+### Security headers behind the reverse proxy
+
+The API sends one correct set of security headers. The proxy layers in front of it (nginx at the edge,
+Apache on the host) add their own copies, some contradictory (`X-Frame-Options: DENY` and `SAMEORIGIN`)
+and one `Content-Security-Policy` spread over several lines. That configuration is not in this repository.
+Check a deployed URL, from any machine, with:
+
+    python -m scripts.check_security_headers https://<host>/api/live
+
+It prints one `PROBLEM` line per duplicated, contradictory, or multi-line security header and exits 1; it
+exits 0 only when each header is sent once on one line. Use it as the acceptance test after any proxy change.

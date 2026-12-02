@@ -64,13 +64,25 @@ def _audit(db: Session, principal: Principal, org_id: str, action: str, after: d
                  project_id=None, after=after)
 
 
-def list_organizations(db: Session, principal: Principal) -> list[OrganizationOut]:
-    rows = db.execute(select(Organization, OrganizationMember.role).join(
+def list_organizations(
+    db: Session, principal: Principal, *, limit: int | None = None, offset: int = 0,
+) -> list[OrganizationOut]:
+    return list_organizations_page(db, principal, limit=limit, offset=offset)[0]
+
+
+def list_organizations_page(
+    db: Session, principal: Principal, *, limit: int | None = None, offset: int = 0,
+) -> tuple[list[OrganizationOut], int]:
+    """One window of the principal's organizations and the total, paged in SQL (finding C-7)."""
+    stmt = select(Organization, OrganizationMember.role).join(
         OrganizationMember, OrganizationMember.organization_id == Organization.id,
     ).where(OrganizationMember.principal_type == principal.type,
             OrganizationMember.principal_id == principal.id, OrganizationMember.is_active.is_(True))
-        .order_by(Organization.created_at, Organization.id)).all()
-    return [_out(org, role) for org, role in rows]
+    total = int(db.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0)
+    stmt = stmt.order_by(Organization.created_at, Organization.id).offset(offset)
+    if limit is not None:
+        stmt = stmt.limit(limit)
+    return [_out(org, role) for org, role in db.execute(stmt).all()], total
 
 
 def create_organization(db: Session, principal: Principal, name: str, key: str) -> OrganizationOut:

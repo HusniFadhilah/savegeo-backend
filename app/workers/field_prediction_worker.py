@@ -169,6 +169,9 @@ def main(argv: list[str] | None = None) -> int:
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: stop.set())
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    from app.core import telemetry
+
+    telemetry.bootstrap("savegeo-field-prediction-worker")
     log.info("worker %s started", worker_id)
     while not stop.is_set():
         try:

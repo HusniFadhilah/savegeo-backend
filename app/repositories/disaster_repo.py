@@ -156,6 +156,41 @@ def list_events(
     return events
 
 
+def list_events_window(
+    db: Session,
+    *,
+    limit: int,
+    offset: int,
+    published_only: bool,
+    status: str | None = None,
+    disaster_type: str | None = None,
+    province: str | None = None,
+    severity: str | None = None,
+    year: int | None = None,
+    search: str | None = None,
+) -> tuple[list[DisasterEvent], int]:
+    """One ordered window of events plus the filtered total, paged in SQL (finding C-7).
+
+    ``province`` is a JSON list column, so that filter alone keeps the in-memory path.
+    """
+    if province:
+        events = list_events(
+            db, published_only=published_only, status=status, disaster_type=disaster_type,
+            province=province, severity=severity, year=year, search=search,
+        )
+        return events[offset: offset + limit], len(events)
+    stmt = _events_query(
+        published_only=published_only, status=status, disaster_type=disaster_type,
+        severity=severity, year=year, search=search,
+    )
+    total = int(db.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0)
+    rows = db.execute(
+        stmt.order_by(DisasterEvent.event_date.desc().nullslast(), DisasterEvent.created_at.desc(), DisasterEvent.id.desc())
+        .offset(offset).limit(limit)
+    ).scalars().all()
+    return list(rows), total
+
+
 def list_events_page(
     db: Session,
     *,

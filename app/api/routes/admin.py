@@ -30,7 +30,7 @@ from app.core import observability
 from app.core.pagination import PageWindow, page_window, paginate_list, paginate_query
 from sqlalchemy import MetaData, Table, inspect as sa_inspect, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.core import auth_throttle
 from app.core.public_http import public_http, requests as safe_requests
@@ -707,6 +707,20 @@ def _compute_uploaded_model_evaluation(
     }
 
 
+@router.get("/models/registry")
+def admin_model_registry(
+    response: Response,
+    window: PageWindow = Depends(page_window),
+    model_type: str | None = None,
+    admin: AdminUser = Depends(require_permission("model.read")),
+    db: Session = Depends(get_db),
+):
+    """Uploaded and reference models in one normalized listing (finding C-8)."""
+    from app.services.model_catalog_service import unified_registry
+
+    return {"models": paginate_list(unified_registry(db, model_type=model_type), window, response)}
+
+
 @router.get("/models")
 def admin_models_list(
     request: Request,
@@ -1114,7 +1128,8 @@ def admin_import_legacy_models(admin: AdminUser = Depends(require_permission("mo
 @router.get("/roles")
 def list_roles(response: Response, window: PageWindow = Depends(page_window),
                admin: AdminUser = Depends(require_permission("users.read")), db: Session = Depends(get_db)):
-    roles = paginate_query(db.query(Role).order_by(Role.name, Role.id), window, response)
+    roles = paginate_query(
+        db.query(Role).options(selectinload(Role.permissions)).order_by(Role.name, Role.id), window, response)
     return {"roles": [r.to_dict() for r in roles]}
 
 

@@ -111,6 +111,9 @@ def main(argv: list[str] | None = None) -> int:
     from app.db.session import SessionLocal
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    from app.core import telemetry
+
+    telemetry.bootstrap("savegeo-dmrv-worker")
     worker_id = f"{socket.gethostname()}-{os.getpid()}-{uuid.uuid4().hex[:6]}"
     stopping = threading.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
