@@ -66,3 +66,11 @@ def test_only_credential_like_setting_names_are_registered():
 
     assert all(ls.looks_secret(name) for name in ("openai_api_key", "mail_password", "chloris_refresh_token", "nasa_firms_map_key", "jwt_secret_key"))
     assert not any(ls.looks_secret(name) for name in ("auth_cookie_name", "token_url", "access_token_expire_minutes", "app_name", "database_url"))
+
+
+def test_signed_url_signatures_are_redacted():
+    from app.core.logging_security import redact_log_text
+
+    url = "https://account.blob.core.windows.net/c/a.tif?sv=2024&se=2026-12-02T10%3A00Z&sr=b&sig=AbCdEf%2Bsignature123%3D&x-goog-signature=deadbeef01"
+    cleaned = redact_log_text(f"GET {url} failed")
+    assert "AbCdEf" not in cleaned and "deadbeef01" not in cleaned and "sv=2024" in cleaned

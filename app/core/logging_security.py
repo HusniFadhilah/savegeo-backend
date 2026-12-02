@@ -11,7 +11,7 @@ from urllib.parse import quote
 _PATTERNS = (
     (re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+"), "Bearer [REDACTED]"),
     (re.compile(r"(?i)(\b[a-z][a-z0-9+.-]*://)[^/@\s:]+(?::[^/@\s]*)?@"), r"\1[REDACTED]@"),
-    (re.compile(r"(?i)([?&](?:api[_-]?key|access[_-]?token|refresh[_-]?token|token|password|passwd|secret|signature|client[_-]?secret|x-amz-signature)=)[^&#\s]*"), r"\1[REDACTED]"),
+    (re.compile(r"(?i)([?&](?:api[_-]?key|access[_-]?token|refresh[_-]?token|token|password|passwd|secret|signature|sig|client[_-]?secret|x-amz-signature|x-amz-security-token|x-goog-signature)=)[^&#\s]*"), r"\1[REDACTED]"),
     (re.compile(r"(?i)\b(authorization|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|passwd|secret|token|signature)\b(\s*[:=]\s*)(['\"]?)[^\s,'\";&]+"), r"\1\2[REDACTED]"),
     (re.compile(r"\bAIza[0-9A-Za-z_-]{30,}\b"), "[REDACTED_API_KEY]"),
     (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "[REDACTED_ACCESS_KEY]"),
