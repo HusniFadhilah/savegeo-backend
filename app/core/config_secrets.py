@@ -39,13 +39,24 @@ def seal(key: str, plaintext: str) -> str:
     return PREFIX + base64.urlsafe_b64encode(envelope).decode("ascii")
 
 
+def _remember(key: str, value: str | None) -> None:
+    """Every credential read from the database is registered for log redaction (finding M-3)."""
+    from app.core import logging_security
+
+    if value and logging_security.looks_secret(key):
+        logging_security.register_secrets(value)
+
+
 def unseal(key: str, stored: str | None) -> str | None:
     """Return the usable value. An unreadable envelope reads as unset, never as an error."""
     if not is_sealed(stored):
+        _remember(key, stored)
         return stored
     try:
         envelope = base64.urlsafe_b64decode(str(stored)[len(PREFIX):].encode("ascii"))
-        return secret_encryption.decrypt(envelope, purpose=_purpose(key)).decode("utf-8")
+        value = secret_encryption.decrypt(envelope, purpose=_purpose(key)).decode("utf-8")
+        _remember(key, value)
+        return value
     except (secret_encryption.SecretEncryptionError, ValueError, UnicodeError):
         logger.error("Sealed config value could not be opened key=%s", key)
         return ""

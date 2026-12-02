@@ -22,6 +22,7 @@ VOLUME_PRONE: set[str] = set()
 
 STATIC_OR_BOUNDED = {
     "/api/admin/metrics",  # one Prometheus document with a bounded label set
+    "/api/admin/providers/health",  # one fixed entry per data provider (six)
     "/api/admin/auth/mfa/events",  # newest 20 audit rows of the signed-in admin only
     "/api/admin/satellite-providers",  # static provider registry plus overrides
     "/api/admin/imagery-providers",  # static imagery provider catalog

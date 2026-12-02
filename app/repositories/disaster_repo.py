@@ -465,6 +465,36 @@ def list_published_analyses(db: Session, event_id: int) -> list[tuple[AnalysisRu
     return [(row[0], row[1]) for row in db.execute(stmt).all()]
 
 
+def list_published_analyses_batch(
+    db: Session, event_ids: list[int], model_id: str,
+) -> dict[int, list[tuple[AnalysisRun, AnalysisResult, tuple[DisasterAOI | None, SatelliteImagery | None, SatelliteImagery | None]]]]:
+    """Published runs of one model for many events, with the AOI and imagery each run was built from.
+
+    Four queries however many events there are (runs, AOIs, imagery), instead of one set per event.
+    Per event the order matches :func:`list_published_analyses` (newest first).
+    """
+    if not event_ids:
+        return {}
+    rows = db.execute(
+        select(AnalysisRun, AnalysisResult)
+        .join(AnalysisResult, AnalysisResult.run_id == AnalysisRun.id)
+        .where(AnalysisRun.event_id.in_(event_ids), AnalysisRun.model_id == model_id,
+               AnalysisResult.is_published.is_(True),
+               AnalysisRun.status.in_(["completed", "review_required", "published"]))
+        .order_by(AnalysisRun.completed_at.desc())
+    ).all()
+    aoi_ids = {run.aoi_id for run, _ in rows if isinstance(run.aoi_id, int)}
+    imagery_ids = {value for run, _ in rows for value in (run.pre_imagery_id, run.post_imagery_id) if isinstance(value, int)}
+    aois = {row.id: row for row in db.scalars(select(DisasterAOI).where(DisasterAOI.id.in_(aoi_ids)))} if aoi_ids else {}
+    imagery = ({row.id: row for row in db.scalars(select(SatelliteImagery).where(SatelliteImagery.id.in_(imagery_ids)))}
+               if imagery_ids else {})
+    grouped: dict[int, list] = {}
+    for run, result in rows:
+        inputs = (aois.get(run.aoi_id), imagery.get(run.pre_imagery_id), imagery.get(run.post_imagery_id))
+        grouped.setdefault(run.event_id, []).append((run, result, inputs))
+    return grouped
+
+
 def get_published_analysis(db: Session, event_id: int, model_id: str) -> tuple[AnalysisRun, AnalysisResult] | None:
     for run, result in list_published_analyses(db, event_id):
         if run.model_id == model_id:

@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 import traceback
+from urllib.parse import quote
 
 
 _PATTERNS = (
@@ -18,7 +20,67 @@ _PATTERNS = (
 )
 
 
+# Credentials the process actually holds (provider keys, tokens, passwords). Patterns can only
+# recognise a secret by its shape or by a nearby keyword; a provider that echoes a rejected key in
+# a sentence ("Incorrect API key provided: ...") defeats both, so the exact values are removed too.
+MIN_SECRET_LENGTH = 8
+MAX_REGISTERED_SECRETS = 512
+_SECRET_NAME = re.compile(r"(?i)(api[_-]?key|token|secret|password|passwd|credential|private[_-]?key|map[_-]?key)")
+_registered: dict[str, str] = {}
+_ordered: tuple[str, ...] = ()  # longest first, rebuilt only when a secret is added
+_registered_lock = threading.Lock()
+
+
+_NOT_A_VALUE = re.compile(r"(?i)_(name|url|uri|path|header|cookie|algorithm|type|enabled|minutes|seconds|days|label|scope)$")
+
+
+def looks_secret(name: str) -> bool:
+    """True for setting names that hold a credential; names of cookies, URLs, or lifetimes do not."""
+    return bool(_SECRET_NAME.search(name or "")) and not _NOT_A_VALUE.search(name or "")
+
+
+def register_secret(value: object) -> None:
+    """Remember a credential so its exact value (and URL-encoded form) is removed from every log line."""
+    if not isinstance(value, str):
+        return
+    text = value.strip()
+    if len(text) < MIN_SECRET_LENGTH or text.startswith(("[REDACTED", "enc:v1:")):
+        return
+    with _registered_lock:
+        if len(_registered) >= MAX_REGISTERED_SECRETS and text not in _registered:
+            return
+        for variant in {text, quote(text, safe=""), quote(text)}:
+            if len(variant) >= MIN_SECRET_LENGTH:
+                _registered[variant] = "[REDACTED_SECRET]"
+        _rebuild_order()
+
+
+def register_secrets(values: object) -> None:
+    """Register every line of a multi-value setting (key pools are newline-separated)."""
+    if isinstance(values, str):
+        for line in re.split(r"[\r\n,]+", values):
+            register_secret(line)
+
+
+def _rebuild_order() -> None:
+    global _ordered
+    _ordered = tuple(sorted(_registered, key=len, reverse=True))
+
+
+def clear_registered_secrets() -> None:
+    with _registered_lock:
+        _registered.clear()
+        _rebuild_order()
+
+
+def registered_secret_count() -> int:
+    return len(_registered)
+
+
 def redact_log_text(value: str) -> str:
+    for secret in _ordered:
+        if secret in value:
+            value = value.replace(secret, "[REDACTED_SECRET]")
     for pattern, replacement in _PATTERNS:
         value = pattern.sub(replacement, value)
     return value

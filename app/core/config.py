@@ -352,7 +352,22 @@ class Settings(BaseSettings):
         return p
 
 
+def _register_settings_secrets(settings: Settings) -> None:
+    """Credentials held in settings are removed from log lines by value, not only by shape (finding M-3)."""
+    from pydantic import SecretStr
+
+    from app.core import logging_security
+
+    for name in type(settings).model_fields:
+        if not logging_security.looks_secret(name):
+            continue
+        value = getattr(settings, name, None)
+        logging_security.register_secrets(value.get_secret_value() if isinstance(value, SecretStr) else value)
+
+
 @lru_cache
 def get_settings() -> Settings:
-    return Settings()
+    settings = Settings()
+    _register_settings_secrets(settings)
+    return settings
 
