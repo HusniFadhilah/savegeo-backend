@@ -37,7 +37,7 @@ class _TelemetryStub(BaseHTTPRequestHandler):
 
         if parsed.path == f"/api/v3/traces/{TRACE_ID}":
             spans = [{"traceId": TRACE_ID}] if self.trace_available else []
-            self._json({"resourceSpans": [{"scopeSpans": [{"spans": spans}]}]})
+            self._json({"result": {"resourceSpans": [{"scopeSpans": [{"spans": spans}]}]}})
             return
 
         self.send_error(404)

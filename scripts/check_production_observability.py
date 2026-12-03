@@ -63,6 +63,10 @@ def _contains_trace(body: bytes, trace_id: str) -> bool:
         return False
     if not isinstance(payload, dict):
         return False
+    # Jaeger 2.23's stable HTTP API wraps the OTLP response in {"result": ...}.
+    result = payload.get("result")
+    if isinstance(result, dict):
+        payload = result
     resource_spans = payload.get("resourceSpans")
     if not isinstance(resource_spans, list):
         return False
