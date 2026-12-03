@@ -69,6 +69,8 @@
     "rollback_history_missing",
     "rollback_target_missing",
     "runtime_initialization_failed",
+    "saved_model_artifact_checksum_mismatch",
+    "saved_model_artifact_unavailable",
     "separation_of_duties",
     "soc_sample_conflict",
     "unexpected_archive_entries",
