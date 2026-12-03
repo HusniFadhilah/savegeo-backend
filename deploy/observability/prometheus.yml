@@ -1,0 +1,12 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: savegeo-app
+    static_configs:
+      - targets: [metrics-exporter:9108]
+
+  - job_name: savegeo-traces
+    static_configs:
+      - targets: [jaeger:8888]

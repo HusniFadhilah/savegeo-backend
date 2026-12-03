@@ -15,6 +15,7 @@ services:
       - savegeo_pgdata:/var/lib/postgresql/data
 
   api:
+    image: savegeo-backend-api:production
     mem_limit: 12g
     pids_limit: 512
     cpus: 4
@@ -40,6 +41,7 @@ services:
       DEBUG: "false"
       LOG_FORMAT: json
       METRICS_DIR: /app/var/metrics
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
       DATABASE_URL: ${RUNTIME_DATABASE_URL:?Run scripts/prepare_runtime_database.py before deploying}
       POSTGRES_PASSWORD: ""
       MIGRATION_DATABASE_URL: ""
@@ -82,6 +84,80 @@ services:
       # Runtime data and deployment metadata persist outside source sync.
       - ./var:/app/var
 
+  metrics-exporter:
+    image: savegeo-backend-api:production
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    pids_limit: 64
+    mem_limit: 256m
+    cpus: 0.5
+    environment:
+      APP_ENV: production
+      DEBUG: "false"
+      METRICS_DIR: /app/var/metrics
+      METRICS_EXPORTER_HOST: 0.0.0.0
+      METRICS_EXPORTER_PORT: 9108
+    command: ["python", "-m", "app.workers.metrics_exporter"]
+    volumes:
+      - ./var/metrics:/app/var/metrics:ro
+
+  jaeger:
+    image: cr.jaegertracing.io/jaegertracing/jaeger:2.23.0
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    pids_limit: 256
+    mem_limit: 1g
+    cpus: 1
+    command: ["--config", "/etc/savegeo/jaeger.yaml"]
+    volumes:
+      - ./deploy/observability/jaeger.yaml:/etc/savegeo/jaeger.yaml:ro
+      - ./var/jaeger:/var/lib/jaeger
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    ports:
+      # Local-only UI. Use an SSH tunnel for operator access.
+      - "127.0.0.1:11686:16686"
+    expose:
+      - "4318"
+      - "8888"
+      - "13133"
+
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    pids_limit: 256
+    mem_limit: 1g
+    cpus: 1
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --storage.tsdb.retention.size=2GB
+      - --web.listen-address=0.0.0.0:9090
+    volumes:
+      - ./deploy/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - savegeo_prometheus_data:/prometheus
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    ports:
+      # Local-only metrics UI and query API. Use an SSH tunnel for operator access.
+      - "127.0.0.1:19090:9090"
+    depends_on:
+      metrics-exporter:
+        condition: service_started
+      jaeger:
+        condition: service_started
+
   dmrv-worker:
     security_opt:
       - no-new-privileges:true
@@ -101,6 +177,7 @@ services:
       DEBUG: "false"
       LOG_FORMAT: json
       METRICS_DIR: /app/var/metrics
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
       DATABASE_URL: ${RUNTIME_DATABASE_URL:?Run scripts/prepare_runtime_database.py before deploying}
       POSTGRES_PASSWORD: ""
       MIGRATION_DATABASE_URL: ""
@@ -149,6 +226,7 @@ services:
       DEBUG: "false"
       LOG_FORMAT: json
       METRICS_DIR: /app/var/metrics
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
       DATABASE_URL: ${RUNTIME_DATABASE_URL:?Run scripts/prepare_runtime_database.py before deploying}
       POSTGRES_PASSWORD: ""
       MIGRATION_DATABASE_URL: ""
@@ -196,6 +274,7 @@ services:
       DEBUG: "false"
       LOG_FORMAT: json
       METRICS_DIR: /app/var/metrics
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
       DATABASE_URL: ${RUNTIME_DATABASE_URL:?Run scripts/prepare_runtime_database.py before deploying}
       POSTGRES_PASSWORD: ""
       MIGRATION_DATABASE_URL: ""
@@ -239,6 +318,7 @@ services:
       DEBUG: "false"
       LOG_FORMAT: json
       METRICS_DIR: /app/var/metrics
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
       DATABASE_URL: ${RUNTIME_DATABASE_URL:?Run scripts/prepare_runtime_database.py before deploying}
       POSTGRES_PASSWORD: ""
       MIGRATION_DATABASE_URL: ""
@@ -323,3 +403,4 @@ services:
 
 volumes:
   savegeo_pgdata:
+  savegeo_prometheus_data:

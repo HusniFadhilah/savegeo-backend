@@ -63,6 +63,12 @@ def test_snapshots_from_several_processes_are_summed_and_stale_ones_ignored(tmp_
     assert totals[("savegeo_fallback_total", (("integration", "x"), ("reason", "y")))] == 7
 
 
+def test_read_only_exporter_aggregation_does_not_flush_a_snapshot(tmp_path):
+    obs.METRICS.inc("savegeo_http_requests_total", {"route": "/api/ready"})
+    assert obs.aggregate(tmp_path, flush_current=False) == {}
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_json_formatter_carries_request_and_trace_ids():
     record = logging.LogRecord("t", logging.WARNING, __file__, 1, "hello %s", ("world",), None)
     record.event = "fallback"

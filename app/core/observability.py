@@ -141,9 +141,10 @@ def track_integration(integration: str) -> Iterator[None]:
         )
 
 
-def aggregate(directory: Path, *, now: float | None = None) -> dict[tuple[str, Labels], float]:
-    """Sum the fresh per-process snapshots; the caller's own process is flushed first."""
-    METRICS.flush()
+def aggregate(directory: Path, *, now: float | None = None, flush_current: bool = True) -> dict[tuple[str, Labels], float]:
+    """Sum fresh process snapshots; optionally flush the current process first."""
+    if flush_current:
+        METRICS.flush()
     moment = time.time() if now is None else now
     totals: dict[tuple[str, Labels], float] = {}
     for path in sorted(directory.glob("proc-*.json")):

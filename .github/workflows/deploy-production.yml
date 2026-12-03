@@ -330,6 +330,10 @@ jobs:
               printf 'encryption=not-configured-by-this-deployment-step\n'
             } > "$manifest_tmp"
             mv "$manifest_tmp" "$backup_prefix.manifest"
+            # Prepare the shared telemetry folders for the non-root app and Jaeger processes.
+            sudo install -d -o 10001 -g 10001 -m 0750 "$BACKEND_REMOTE_DIR/var/metrics"
+            sudo install -d -o 10001 -g 10001 -m 0700 "$BACKEND_REMOTE_DIR/var/jaeger"
+            docker compose -f docker-compose.prod.yml config --quiet
             export DOCKER_BUILDKIT=1
             docker compose -f docker-compose.prod.yml build api dmrv-worker analysis-worker field-prediction-worker samgeo-runner green-ranking-worker migrate
             # A checkpointed ranking supervisor runs outside the API container.
@@ -434,7 +438,7 @@ jobs:
             sudo /usr/local/sbin/savegeo-ai-provider-firewall --deny-only
             # Leave green-ranking-worker out of this update; it owns the
             # long-running checkpointed calculations and survives API releases.
-            docker compose -f docker-compose.prod.yml up -d --no-build api dmrv-worker analysis-worker field-prediction-worker samgeo-runner
+            docker compose -f docker-compose.prod.yml up -d --no-build api dmrv-worker analysis-worker field-prediction-worker samgeo-runner metrics-exporter jaeger prometheus
             healthy=0
             for i in $(seq 1 30); do
               if curl --fail --silent "${BACKEND_HEALTH_URL%/health}/ready" >/dev/null; then
@@ -476,6 +480,7 @@ jobs:
             docker compose -f docker-compose.prod.yml exec -T api \
               python -m scripts.seed_undip_dmrv_demo --owner admin --apply
             curl --fail --silent "$BACKEND_HEALTH_URL" >/dev/null
+            python3 scripts/check_production_observability.py
             deployment_time=$(date -u +%Y-%m-%dT%H:%M:%SZ)
             # Preserve the validated CI build provenance. The SSH host does
             # not have the runner's GITHUB_* environment.
