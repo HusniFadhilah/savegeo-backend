@@ -17,7 +17,7 @@ from scripts.evaluate_c13_field_validation import (
 
 
 def test_approved_field_fixtures_aggregate_dry_biomass_to_plot_carbon_density():
-    dahana = load_dahana(Path("examples/dmrv/pt_dahana_subang_field_inventory.csv"))
+    dahana = load_dahana(Path("app/data/dmrv/pt_dahana_subang_field_inventory.csv"))
     bu_dessy = load_bu_dessy(Path("tests/fixtures/dmrv/bu_dessy_sample.csv"))
 
     assert len(dahana) == 10

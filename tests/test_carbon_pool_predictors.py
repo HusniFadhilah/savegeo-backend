@@ -1,6 +1,7 @@
 from unittest.mock import MagicMock, patch
 
 from app.services import carbon_pool_service
+from app.services.gee_common import AnalysisError
 
 
 def test_2010_predictors_merge_landsat7_to_cover_landsat5_acquisition_gaps():
@@ -55,3 +56,45 @@ def test_detritus_prediction_keeps_its_tree_cover_mask():
 
     predicted.updateMask.assert_called_once_with(mask)
     assert result is predicted.updateMask.return_value
+
+
+def test_sparse_detritus_fit_uses_reference_proxy_for_export_only():
+    reference = MagicMock(name="proxy_reference")
+    model = {"name": "pool_rf_tropical_litter_reference", "metadata_json": {
+        "compatible_reference_datasets": ["TROPICAL_LITTER_REFERENCE"],
+    }}
+    shortage = AnalysisError("too few samples", 422, extra={
+        "code": "insufficient_reference_training_samples",
+    })
+
+    with patch.object(carbon_pool_service, "get_dataset_meta", return_value={"resolution": 300}), \
+            patch.object(carbon_pool_service, "load_carbon_reference_ee", return_value=reference), \
+            patch.object(carbon_pool_service, "get_builtin_carbon_model", return_value=model), \
+            patch.object(carbon_pool_service, "_random_forest", side_effect=shortage):
+        result = carbon_pool_service.build_pool_export_image(
+            MagicMock(), {
+                "reference_dataset": "TROPICAL_LITTER_REFERENCE",
+                "dataset_year": 2010,
+                "model_name": model["name"],
+                "year": 2026,
+            },
+            MagicMock(),
+        )
+
+    assert result is reference
+
+
+def test_sparse_detritus_fallback_does_not_hide_other_training_errors():
+    shortage = AnalysisError("too few samples", 422, extra={
+        "code": "insufficient_reference_training_samples",
+    })
+    assert carbon_pool_service._can_use_detritus_reference_fallback(
+        "TROPICAL_LITTER_REFERENCE", shortage
+    )
+    assert carbon_pool_service._can_use_detritus_reference_fallback(
+        "TROPICAL_DEADWOOD_REFERENCE", shortage
+    )
+    assert not carbon_pool_service._can_use_detritus_reference_fallback("GEDI_L4A", shortage)
+    assert not carbon_pool_service._can_use_detritus_reference_fallback(
+        "TROPICAL_LITTER_REFERENCE", AnalysisError("GEE unavailable", 503)
+    )

@@ -8,7 +8,7 @@ from app.services.dmrv.field_import import ImportOptions, read_table, suggest_ma
 from app.services.dmrv.field_metrics import DEFAULT_CARBON_FRACTION, plot_density
 
 
-DATASET = Path(__file__).parents[1] / "examples" / "dmrv" / "pt_dahana_subang_field_inventory.csv"
+DATASET = Path(__file__).parents[1] / "app" / "data" / "dmrv" / "pt_dahana_subang_field_inventory.csv"
 
 
 def test_approved_dahana_calibration_reference_has_ten_complete_measured_area_plots():

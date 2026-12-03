@@ -27,7 +27,7 @@ from app.services.dmrv.authz import Principal
 
 
 ROOT = Path(__file__).resolve().parents[1]
-REPORT_PATH = ROOT / "examples" / "dmrv" / "undip_carbon_stock_report_series.json"
+REPORT_PATH = ROOT / "app" / "data" / "dmrv" / "undip_carbon_stock_report_series.json"
 PROJECT_NAME = "CONTOH dMRV - UNDIP carbon stock 2022-2026 (rekonsiliasi data)"
 PROJECT_CREATE_KEY = "seed-undip-carbon-demo-project-v1"
 SOURCE_LINKS = [
