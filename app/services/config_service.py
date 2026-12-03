@@ -21,6 +21,15 @@ from app.db.models.system_config import SystemConfig
 _cache: dict[str, object] = {}
 _cache_ts: float = 0.0
 _CFG_TTL = 30.0
+AI_SECRET_DISABLED_SENTINEL = "__SAVEGEO_AI_SECRET_DISABLED__"
+_AI_PRIMARY_SECRET_KEYS = {
+    "ai.anthropic_api_key",
+    "ai.openai_api_key",
+    "ai.openrouter_api_key",
+    "ai.deepseek_api_key",
+    "ai.gemini_api_key",
+    "ai.opencode_api_key",
+}
 _CARBON_POOL_STYLE_KEY = re.compile(r"^carbon\.pool\.(agb|bgb|soc|litter|deadwood)\.(vis_min|vis_max|vis_palette)$")
 _CARBON_POOL_MAP_RESOLUTION_KEY = re.compile(r"^carbon\.pool\.(agb|bgb|soc|litter|deadwood)\.map_resolution_m$")
 _CARBON_POOLS = ("agb", "bgb", "soc", "litter", "deadwood")
@@ -86,7 +95,7 @@ def ensure_default_settings(db: Session) -> int:
 def mask_config_dict(cfg: SystemConfig) -> dict:
     data = cfg.to_dict()
     if is_sensitive_config_key(cfg.key):
-        is_configured = bool(cfg.value)
+        is_configured = bool(cfg.value) and cfg.value != AI_SECRET_DISABLED_SENTINEL
         data.pop("value", None)
         data.pop("raw_value", None)
         data["is_secret"] = True
@@ -124,7 +133,7 @@ def upsert_setting(db: Session, key: str, value, updated_by: int | None = None) 
 
 def clear_secret_setting(db: Session, key: str, updated_by: int | None = None) -> SystemConfig:
     """Explicitly clear a secret; kept separate from blank-value PUT no-ops."""
-    if not is_secret_key(key):
+    if not is_sensitive_config_key(key):
         raise ValueError("Only secret configuration values can be explicitly cleared")
     row = db.query(SystemConfig).filter_by(key=key).first()
     if row is None:
@@ -139,6 +148,30 @@ def clear_secret_setting(db: Session, key: str, updated_by: int | None = None) -
         )
         db.add(row)
     row.value = ""
+    row.updated_by = updated_by
+    db.commit()
+    db.refresh(row)
+    invalidate()
+    return row
+
+
+def disable_ai_primary_secret(db: Session, key: str, updated_by: int | None = None) -> SystemConfig:
+    """Clear a primary AI key and suppress the matching deployment env fallback."""
+    if key not in _AI_PRIMARY_SECRET_KEYS:
+        raise ValueError("Unsupported AI primary API key")
+    row = db.query(SystemConfig).filter_by(key=key).first()
+    if row is None:
+        defaults = next((config for config in DEFAULT_CONFIGS if config[0] == key), None)
+        row = SystemConfig(
+            key=key,
+            value_type=defaults[2] if defaults else "string",
+            category=defaults[3] if defaults else "ai",
+            label=defaults[4] if defaults else None,
+            description=defaults[5] if defaults else None,
+            is_public=False,
+        )
+        db.add(row)
+    row.value = AI_SECRET_DISABLED_SENTINEL
     row.updated_by = updated_by
     db.commit()
     db.refresh(row)

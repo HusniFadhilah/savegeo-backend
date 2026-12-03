@@ -7,7 +7,7 @@ FRONTEND_DIR="$APP_ROOT/frontend"
 
 sudo apt-get update
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
-  apache2 docker.io docker-compose-v2 unzip curl
+  apache2 docker.io docker-compose-v2 iptables unzip curl
 
 sudo systemctl enable --now docker apache2
 sudo usermod -aG docker ubuntu

@@ -70,6 +70,26 @@ def test_production_deploy_preserves_and_provisions_local_backup_storage() -> No
     assert "bash scripts/setup_local_s3_backup_storage.sh" in workflow
 
 
+def test_production_deploy_installs_and_refreshes_ai_provider_firewall() -> None:
+    workflow = (ROOT / ".github/workflows/deploy-production.yml").read_text(
+        encoding="utf-8"
+    )
+    firewall = (ROOT / "deploy/configure-ai-provider-firewall.sh").read_text(
+        encoding="utf-8"
+    )
+    service = (ROOT / "deploy/savegeo-ai-provider-firewall.service").read_text(
+        encoding="utf-8"
+    )
+
+    assert "apt-get install -y iptables" in workflow
+    assert "systemctl restart savegeo-ai-provider-firewall.service" in workflow
+    assert "savegeo-ai-provider-firewall --deny-only" in workflow
+    assert "api analysis-worker" in firewall
+    assert 'PORTS="11434,4096"' in firewall
+    assert 'iptables -w -A "$IPTABLES_CHAIN" -p tcp -m multiport --dports "$PORTS" -j DROP' in firewall
+    assert "After=docker.service" in service
+
+
 def test_offsite_backup_reads_private_evidence_in_isolated_read_only_container() -> None:
     script = (ROOT / "scripts/backup_offsite.sh").read_text(encoding="utf-8")
 

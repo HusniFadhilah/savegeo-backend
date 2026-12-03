@@ -563,10 +563,14 @@ async def config_update(request: Request, admin: AdminUser = Depends(require_per
     if ai_updates:
         from app.services import ai_provider_service
 
+        def current_ai_value(key: str) -> str:
+            value = config_service.get_setting(db, key, "") or ""
+            return "" if value == config_service.AI_SECRET_DISABLED_SENTINEL else value
+
         rejected, warnings = await run_in_threadpool(
             ai_provider_service.validate_ai_config_update,
             ai_updates,
-            lambda k: config_service.get_setting(db, k, "") or "",
+            current_ai_value,
         )
     pool_style_errors = config_service.validate_carbon_pool_visualization_updates(
         db, {key: value for key, value in items if isinstance(key, str)}
@@ -614,6 +618,29 @@ def config_reset(
     if key is None or key.startswith("arcgis."):
         configure_arcgis_from_db(db, force=True)
     return {"message": f"Reset {count} config value(s) to defaults"}
+
+
+_AI_PRIMARY_SECRET_KEYS = {
+    "ai.anthropic_api_key",
+    "ai.openai_api_key",
+    "ai.openrouter_api_key",
+    "ai.deepseek_api_key",
+    "ai.gemini_api_key",
+    "ai.opencode_api_key",
+}
+
+
+@router.delete("/config/ai-secret/{key:path}")
+def delete_ai_primary_secret(
+    key: str,
+    admin: AdminUser = Depends(require_permission("secret.write")),
+    db: Session = Depends(get_db),
+):
+    if key not in _AI_PRIMARY_SECRET_KEYS:
+        raise HTTPException(status_code=404, detail="Kunci AI tidak ditemukan")
+    config_service.disable_ai_primary_secret(db, key, updated_by=admin.id)
+    audit_service.log_audit(db, admin.id, "config.ai_secret_clear", "system_config", key)
+    return {"message": "Kunci utama AI dihapus dan dinonaktifkan", "key": key, "is_configured": False}
 
 
 # -- Model manager --
@@ -2204,11 +2231,8 @@ def admin_imagery_provider_reset(
     return {"message": "Pengaturan provider dikembalikan ke katalog bawaan"}
 
 
-# -- Key pool status (config-derived; savegeo/backend has no live LLM-call
-#    rate-limit tracking like the legacy agentic_ai._KeyPool, so every
-#    configured key reports available=True/available_in=0 rather than a
-#    real cooldown - this endpoint's job here is just to show what backup
-#    keys are configured per provider, not runtime rotation state). --
+# -- Key pool status (configuration-derived; this reports backup keys only,
+#    because primary keys are listed alongside their own AI config fields). --
 _KEY_POOL_PROVIDERS = ["gemini", "anthropic", "openai", "openrouter", "deepseek"]
 
 
@@ -2220,18 +2244,54 @@ def _mask_key_prefix(k: str) -> str:
 def key_pool_status(admin: AdminUser = Depends(require_permission("secret.read")), db: Session = Depends(get_db)):
     result: dict[str, list[dict]] = {}
     for provider in _KEY_POOL_PROVIDERS:
-        primary = config_service.get_setting(db, f"ai.{provider}_api_key", "") or ""
         backup_raw = config_service.get_setting(db, f"ai.backup_keys.{provider}", "") or ""
-        backups = [k.strip() for k in backup_raw.splitlines() if k.strip()]
-        seen: set[str] = set()
-        keys = []
-        for k in [primary.strip(), *backups]:
-            if k and k not in seen:
-                seen.add(k)
-                keys.append(k)
-        if keys:
-            result[provider] = [{"prefix": _mask_key_prefix(k), "available": True, "available_in": 0} for k in keys]
+        backups = []
+        for index, line in enumerate(backup_raw.splitlines()):
+            key = line.strip()
+            if key:
+                backups.append({
+                    "index": index,
+                    "prefix": _mask_key_prefix(key),
+                    "available": True,
+                    "available_in": 0,
+                })
+        if backups:
+            result[provider] = backups
     return result
+
+
+@router.delete("/key-pool/{provider}")
+def clear_key_pool(
+    provider: str,
+    admin: AdminUser = Depends(require_permission("secret.write")),
+    db: Session = Depends(get_db),
+):
+    if provider not in _KEY_POOL_PROVIDERS:
+        raise HTTPException(status_code=404, detail="Provider AI tidak ditemukan")
+    key = f"ai.backup_keys.{provider}"
+    config_service.upsert_setting(db, key, "", updated_by=admin.id)
+    audit_service.log_audit(db, admin.id, "config.ai_backup_keys_clear", "system_config", key)
+    return {"message": "Semua kunci cadangan provider dihapus"}
+
+
+@router.delete("/key-pool/{provider}/{index}")
+def delete_key_pool_entry(
+    provider: str,
+    index: int,
+    admin: AdminUser = Depends(require_permission("secret.write")),
+    db: Session = Depends(get_db),
+):
+    if provider not in _KEY_POOL_PROVIDERS:
+        raise HTTPException(status_code=404, detail="Provider AI tidak ditemukan")
+    key = f"ai.backup_keys.{provider}"
+    raw = config_service.get_setting(db, key, "") or ""
+    lines = raw.splitlines()
+    if index < 0 or index >= len(lines) or not lines[index].strip():
+        raise HTTPException(status_code=404, detail="Kunci cadangan tidak ditemukan")
+    remaining = [line for line_index, line in enumerate(lines) if line_index != index]
+    config_service.upsert_setting(db, key, "\n".join(remaining), updated_by=admin.id)
+    audit_service.log_audit(db, admin.id, "config.ai_backup_key_delete", "system_config", key, detail={"index": index})
+    return {"message": "Kunci cadangan dihapus", "provider": provider}
 
 
 # -- OpenRouter model catalogue proxy (public API, cached 5 min in-process) --

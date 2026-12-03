@@ -62,7 +62,7 @@ jobs:
           ruff check . --ignore E501 --ignore B904 --ignore B905
           mypy app
           mypy --config-file .github/mypy-surface.ini app/api/routes app/providers app/registries
-          bash -n scripts/load_backup_environment.sh scripts/backup_offsite.sh scripts/restore_drill.sh scripts/restore_local_backup_drill.sh
+          bash -n scripts/load_backup_environment.sh scripts/backup_offsite.sh scripts/restore_drill.sh scripts/restore_local_backup_drill.sh deploy/configure-ai-provider-firewall.sh
           bandit -r app -lll
           for attempt in 1 2 3; do
             if pip-audit -r requirements-api.lock --no-deps --disable-pip; then
@@ -264,6 +264,18 @@ jobs:
             cd "$BACKEND_REMOTE_DIR"
             test -s .env
             umask 077
+            if ! command -v iptables >/dev/null 2>&1 || ! command -v ip6tables >/dev/null 2>&1; then
+              sudo apt-get update
+              sudo DEBIAN_FRONTEND=noninteractive apt-get install -y iptables
+            fi
+            sudo install -m 0755 deploy/configure-ai-provider-firewall.sh \
+              /usr/local/sbin/savegeo-ai-provider-firewall
+            sudo install -m 0644 deploy/savegeo-ai-provider-firewall.service \
+              /etc/systemd/system/savegeo-ai-provider-firewall.service
+            sudo sed -i "s|^Environment=SAVEGEO_BACKEND_DIR=.*|Environment=SAVEGEO_BACKEND_DIR=$BACKEND_REMOTE_DIR|" \
+              /etc/systemd/system/savegeo-ai-provider-firewall.service
+            sudo systemctl daemon-reload
+            sudo systemctl enable savegeo-ai-provider-firewall.service
             # SMTP overrides are optional. Preserve a configured server-only
             # file, but do not block releases when email delivery is unset.
             if [ -e .env.smtp ]; then
@@ -417,6 +429,9 @@ jobs:
             docker compose -f docker-compose.prod.yml run --rm --no-deps \
               --volume "$BACKEND_REMOTE_DIR/../frontend/dist:/frontend-assets:ro" \
               api python -m scripts.check_auth_secret --frontend-dist /frontend-assets
+            # Close public access to the host-local providers while Compose
+            # replaces containers; the allowlist is refreshed after readiness.
+            sudo /usr/local/sbin/savegeo-ai-provider-firewall --deny-only
             # Leave green-ranking-worker out of this update; it owns the
             # long-running checkpointed calculations and survives API releases.
             docker compose -f docker-compose.prod.yml up -d --no-build api dmrv-worker analysis-worker field-prediction-worker samgeo-runner
@@ -432,6 +447,13 @@ jobs:
               docker compose -f docker-compose.prod.yml logs --tail=150 api
               exit 1
             fi
+            # Host Ollama/OpenCode ports are private to loopback and the exact
+            # SaveGeo API/analysis-worker container addresses. Refresh after
+            # Compose recreates the containers so stale IPs cannot widen access.
+            sudo systemctl restart savegeo-ai-provider-firewall.service
+            sudo iptables -w -C INPUT -j SAVEGEO_AI_PROVIDER
+            sudo iptables -w -S SAVEGEO_AI_PROVIDER
+            sudo ip6tables -w -S SAVEGEO_AI_PROVIDER6
             # Enable scheduling only after the new API is ready. The worker
             # resumes each run_id from its persistent checkpoint and clears
             # leases only for those checkpointed runs after a container restart.

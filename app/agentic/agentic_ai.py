@@ -1511,15 +1511,17 @@ def _read_ai_config() -> dict:
         # make env values usable on first boot without overwriting an existing
         # admin choice.
         try:
-            from app.services.config_service import ensure_default_settings
+            from app.services import config_service
 
-            ensure_default_settings(_db_session)
+            config_service.ensure_default_settings(_db_session)
         except Exception:  # noqa: BLE001 - provider lookup must still work if DB is unavailable
             pass
 
         def _db(key: str, fallback: str = "") -> str:
             row = _db_session.query(SystemConfig).filter_by(key=key).first()
             configured = (row.value or "").strip() if row else ""
+            if configured == config_service.AI_SECRET_DISABLED_SENTINEL:
+                return ""
             return configured or fallback
 
         try:

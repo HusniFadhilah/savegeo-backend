@@ -1,0 +1,18 @@
+[Unit]
+Description=Restrict host-local SaveGeo AI provider ports
+Documentation=file:/home/ubuntu/savegeo/backend/deploy/README.md
+Requires=docker.service
+After=docker.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+Environment=SAVEGEO_BACKEND_DIR=/home/ubuntu/savegeo/backend
+ExecStart=/usr/local/sbin/savegeo-ai-provider-firewall
+ExecReload=/usr/local/sbin/savegeo-ai-provider-firewall
+Restart=on-failure
+RestartSec=15s
+
+[Install]
+WantedBy=multi-user.target

@@ -154,9 +154,24 @@ OLLAMA_BASE_URL=http://host.docker.internal:11434/v1
 ```
 
 `docker-compose.prod.yml` maps `host.docker.internal` to the Linux host
-gateway. Ollama binds to `127.0.0.1` by default, so allow the Docker bridge
-interface by setting the service environment on the H100 host and restarting
-Ollama:
+gateway. Production deployment installs an iptables guard for the host's
+Ollama (`11434`) and OpenCode (`4096`) ports. It allows loopback and the current
+IPv4 addresses of only the SaveGeo API and analysis-worker containers, and
+drops other inbound TCP connections to those ports. Deployment refreshes the
+allowlist after recreating containers; a systemd unit reapplies it after Docker
+starts on reboot. During a release the ports are closed to all non-loopback
+sources while containers are replaced. Keep the provider ports out of public Apache and firewall
+rules. Check the active rules with:
+
+```bash
+sudo iptables -S SAVEGEO_AI_PROVIDER
+sudo ip6tables -S SAVEGEO_AI_PROVIDER6
+sudo systemctl status savegeo-ai-provider-firewall.service --no-pager
+```
+
+Ollama binds to `127.0.0.1` by default. To let the API container connect,
+configure its service on the H100 host to listen on the host interfaces; the
+iptables rules above limit access to SaveGeo's API and analysis worker:
 
 ```bash
 sudo systemctl edit ollama
@@ -170,11 +185,13 @@ ollama ps
 python -m scripts.check_ollama
 ```
 
-Keep port `11434` private to the host/VPN. Do not put Ollama credentials or
+Keep ports `11434` and `4096` private to the host/VPN. Do not put Ollama credentials or
 the VPN/SSH password in Git; the local OpenAI-compatible client uses the
 required but ignored key value `ollama`. If the API and GPU server are
-separate machines, set `OLLAMA_BASE_URL` to a private VPN address or an SSH
-local-forward endpoint instead of exposing Ollama publicly. Select **Ollama
+separate machines, configure the firewall on the provider host to allow only
+the SaveGeo server's private/VPN address to the provider port, and set
+`OLLAMA_BASE_URL` to that private address or an SSH local-forward endpoint.
+The LEN host firewall cannot filter traffic to another machine. Select **Ollama
 (lokal)** in Admin → System Config → AI Controller when the database contains
 an existing `ai.provider` value, because database configuration takes
 precedence over the environment fallback.
