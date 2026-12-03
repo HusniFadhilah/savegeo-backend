@@ -1,10 +1,13 @@
-"""Prove a fresh production health request reaches Prometheus and Jaeger."""
+"""Prove production request traces and application metrics reach telemetry storage."""
 from __future__ import annotations
 
+import argparse
 import json
 import re
+import subprocess
 import time
 from email.message import Message
+from pathlib import Path
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -13,6 +16,9 @@ API_READY_URL = "http://127.0.0.1:8086/api/ready"
 PROMETHEUS_URL = "http://127.0.0.1:19090"
 JAEGER_URL = "http://127.0.0.1:11686"
 _TRACEPARENT = re.compile(r"^00-([0-9a-f]{32})-[0-9a-f]{16}-[0-9a-f]{2}$")
+
+
+_FALLBACK_PROBE = 'savegeo_fallback_total{integration="observability_probe",reason="synthetic_canary"}'
 
 
 class ObservabilityCheckError(RuntimeError):
@@ -91,6 +97,24 @@ def _contains_trace(body: bytes, trace_id: str) -> bool:
     return False
 
 
+def emit_fallback_probe() -> None:
+    """Emit one non-user canary through the same fallback counter used by the app."""
+    backend_dir = Path(__file__).resolve().parents[1]
+    command = [
+        "docker", "compose", "-f", str(backend_dir / "docker-compose.prod.yml"),
+        "exec", "-T", "api", "python", "-c",
+        "from app.core.observability import record_fallback; "
+        "record_fallback('observability_probe', 'synthetic_canary')",
+    ]
+    try:
+        subprocess.run(
+            command, cwd=backend_dir, check=True, timeout=30,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ObservabilityCheckError("Could not emit the production fallback canary") from exc
+
+
 def verify_production_observability(
     *,
     api_url: str = API_READY_URL,
@@ -98,8 +122,9 @@ def verify_production_observability(
     jaeger_url: str = JAEGER_URL,
     timeout_seconds: float = 90.0,
     poll_interval: float = 3.0,
+    require_fallback_probe: bool = False,
 ) -> None:
-    """Send one fresh request and wait until its metric and trace are queryable."""
+    """Send one request and wait until metrics, an optional fallback canary, and its trace are queryable."""
     _body, headers = _get(api_url)
     traceparent = headers.get("traceparent", "")
     match = _TRACEPARENT.fullmatch(traceparent)
@@ -113,23 +138,38 @@ def verify_production_observability(
         try:
             metrics_up = _is_up(_prometheus_query(prometheus_url, 'up{job="savegeo-app"}'))
             recent_request = _has_positive_sample(_prometheus_query(prometheus_url, metric_query))
+            fallback_visible = (
+                _has_positive_sample(_prometheus_query(prometheus_url, _FALLBACK_PROBE))
+                if require_fallback_probe else True
+            )
             trace_url = f"{jaeger_url.rstrip('/')}/api/v3/traces/{trace_id}"
             trace_body, _trace_headers = _get(trace_url)
             trace_visible = _contains_trace(trace_body, trace_id)
-            if metrics_up and recent_request and trace_visible:
+            if metrics_up and recent_request and fallback_visible and trace_visible:
                 return
         except (OSError, ValueError, KeyError, TypeError, ObservabilityCheckError, urllib.error.URLError):
             pass
         time.sleep(max(0.1, poll_interval))
 
     raise ObservabilityCheckError(
-        "A fresh API request did not become visible in both Prometheus and Jaeger before timeout"
+        "Required production telemetry (request metric, optional fallback metric, and trace) did not become visible before timeout"
     )
 
 
 def main() -> None:
-    verify_production_observability()
-    print("Production metrics scrape and fresh trace: PASS")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--emit-fallback-probe", action="store_true",
+        help="emit a synthetic fallback counter from the running API before checking telemetry",
+    )
+    args = parser.parse_args()
+    if args.emit_fallback_probe:
+        emit_fallback_probe()
+    verify_production_observability(require_fallback_probe=args.emit_fallback_probe)
+    if args.emit_fallback_probe:
+        print("Production request metric, fallback metric, and fresh trace: PASS")
+    else:
+        print("Production request metric and fresh trace: PASS")
 
 
 if __name__ == "__main__":
