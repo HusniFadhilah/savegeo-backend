@@ -475,6 +475,9 @@ jobs:
             # actually mounted on this server.
             docker compose -f docker-compose.prod.yml exec -T api \
               python -m scripts.import_legacy_models /app/var/saved_models
+            # Do not report deployment ready unless the runtime catalog can
+            # serve an AGB model compatible with the GEDI L4A reference.
+            docker compose -f docker-compose.prod.yml exec -T api python -c 'import app.registries.granite_biomass_registry as granite; from app.db.session import SessionLocal; from app.registries.model_compatibility import get_compatible_datasets; from app.services.model_catalog_service import list_carbon_models; granite._runtime_has_granite = lambda _python: False; db = SessionLocal(); models = list_carbon_models(db, target_dataset="GEDI_L4A_MONTHLY"); db.close(); compatible = [model for model in models if "GEDI_L4A_MONTHLY" in get_compatible_datasets(model.get("metadata_json") or {}) and (model.get("metadata_json") or {}).get("target_pool") == "aboveground_biomass_carbon"]; assert compatible, "No GEDI L4A-compatible AGB model is available in the production catalog"; print("GEDI L4A AGB model(s) available: " + ", ".join(model["name"] for model in compatible))'
             # Keep the audited, report-based UNDIP demo available to production
             # users. The seed is idempotent and leaves all records as drafts.
             docker compose -f docker-compose.prod.yml exec -T api \
