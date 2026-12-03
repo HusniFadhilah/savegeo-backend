@@ -1,11 +1,14 @@
 """Built-in, reproducible BGB/SOC methods; no uploaded pickle is required."""
 from copy import deepcopy
 
-from app.registries.carbon_dataset_registry import CARBON_DATASET_REGISTRY
+from app.registries.carbon_dataset_registry import CARBON_DATASET_REGISTRY, CARBON_EXTERNAL_REGISTRY
+
+
+_REFERENCE_DATASETS = {**CARBON_DATASET_REGISTRY, **CARBON_EXTERNAL_REGISTRY}
 
 
 def _model(name, display_name, algorithm, datasets, description, **metadata):
-    target = CARBON_DATASET_REGISTRY[datasets[0]]
+    target = _REFERENCE_DATASETS[datasets[0]]
     return {
         "name": name, "display_name": display_name, "model_type": "carbon", "algorithm": algorithm,
         "version": "1.0", "is_active": True, "description": description,
@@ -21,16 +24,30 @@ def _model(name, display_name, algorithm, datasets, description, **metadata):
 
 
 BUILTIN_CARBON_POOL_MODELS = {}
-for _key, _meta in CARBON_DATASET_REGISTRY.items():
+for _key, _meta in _REFERENCE_DATASETS.items():
     if not _meta.get("pool_analysis") and _key != "SPAWN":
         continue
     _name = "pool_rf_" + _key.lower()
+    _source_kind = (
+        "derived_proxy" if _key == "HANSEN_TREECOVER_AGB_PROXY"
+        else _meta.get("data_value_kind") or "reference_raster"
+    )
+    _description = (
+        f"RF dibentuk saat analisis dari raster referensi {_meta['name']} dan kovariat Landsat/medan "
+        "pada tahun sumber, lalu diterapkan ke kovariat tahun analisis. Ini preset yang dikalibrasi "
+        "per AOI, bukan artefak model terlatih tetap. Metrik spatial holdout menunjukkan kesesuaian "
+        "terhadap raster referensi; validasi independen dengan data lapangan belum tersedia."
+    )
+    if _key == "HANSEN_TREECOVER_AGB_PROXY":
+        _description += " Target Hansen merupakan proksi turunan tutupan pohon, bukan pengukuran biomassa."
+    if _key == "CHLORIS_AGB_STOCK":
+        _description += " Sumber terbuka Planetary Computer berlisensi CC BY-NC-SA 4.0; periksa izin sebelum penggunaan komersial."
     BUILTIN_CARBON_POOL_MODELS[_name] = _model(
-        _name, f"Random Forest · {_meta['name']}", "Random Forest", [_key],
-        "Random Forest fitted to the selected reference raster and its reference-year Landsat/terrain predictors, "
-        "then applied to the selected analysis year's predictors. Spatial holdout metrics measure agreement with "
-        "the reference raster; independent field accuracy and annual change accuracy are not established.",
+        _name, f"RF referensi · {_meta['name']} (fit saat analisis)", "Random Forest", [_key],
+        _description,
         preliminary=True, training_mode="reference_raster", validation_type="spatial_reference_holdout",
+        method="reference_raster", source_data_kind=_source_kind,
+        reference_source_resolution_m=_meta.get("resolution"),
         rf_trees=60, rf_samples=1600, rf_seed=42,
     )
 

@@ -339,6 +339,13 @@ def build_pool_export_image(db, data, roi):
     key = data["reference_dataset"]
     year = int(data.get("dataset_year") or data.get("year", 2020))
     meta = get_dataset_meta(key, year)
+    # Pool models consume the actual selected raster as their training target,
+    # including supported external COG references such as CTrees, Hansen, and
+    # Chloris. ArcGIS-only entries do not have an EE model loader.
+    from app.registries.carbon_dataset_registry import CARBON_ARCGIS_REGISTRY
+
+    if key in CARBON_ARCGIS_REGISTRY:
+        raise AnalysisError("Dataset ArcGIS ini hanya tersedia sebagai raster referensi langsung.", 422)
     reference = load_carbon_reference_ee(key, year)
     model = None if data.get("reference_only") else get_builtin_carbon_model(data.get("model_name"), db=db)
     if not model:
@@ -380,11 +387,18 @@ def analyze_carbon_pool(db, data):
 
     external = key in CARBON_EXTERNAL_REGISTRY or key in CARBON_ARCGIS_REGISTRY
     if external and meta.get("available_years"):
-        meta["year"] = min(meta["available_years"], key=lambda value: abs(value - year))
-    reference = None if external else load_carbon_reference_ee(key, year)
+        year = min(meta["available_years"], key=lambda value: abs(value - year))
+        meta["year"] = year
+    if key in CARBON_ARCGIS_REGISTRY:
+        raise AnalysisError("Dataset ArcGIS ini hanya tersedia sebagai raster referensi langsung.", 422)
+    reference = load_carbon_reference_ee(key, year)
     if model and key not in model["metadata_json"]["compatible_reference_datasets"]:
         raise AnalysisError("Model BGB/SOC tidak kompatibel dengan dataset/kedalaman yang dipilih.", 422)
     extras = {}
+    if model:
+        reference_kind = model["metadata_json"].get("source_data_kind")
+        if reference_kind:
+            extras["source_data_kind"] = reference_kind
     image = reference
     method = model["metadata_json"].get("method") if model else None
     pool_key = {
@@ -425,9 +439,94 @@ def analyze_carbon_pool(db, data):
         if method == "saved_reference_ensemble":
             from app.services.carbon_saved_models import saved_model_image
 
-            image, extras = saved_model_image(calculation_roi, model, meta, analysis_year=analysis_year)
-            if reference is not None and key not in {"TROPICAL_LITTER_REFERENCE", "TROPICAL_DEADWOOD_REFERENCE"}:
-                image = image.updateMask(reference.mask())
+            try:
+                image, extras = saved_model_image(calculation_roi, model, meta, analysis_year=analysis_year)
+                if reference is not None and key not in {"TROPICAL_LITTER_REFERENCE", "TROPICAL_DEADWOOD_REFERENCE"}:
+                    image = image.updateMask(reference.mask())
+            except AnalysisError as exc:
+                artifact_errors = {
+                    "saved_model_artifact_unavailable",
+                    "saved_model_artifact_checksum_mismatch",
+                }
+                if (
+                    meta.get("target_pool") != "aboveground_biomass_carbon"
+                    or exc.extra.get("code") not in artifact_errors
+                ):
+                    raise
+
+                fallback_name = f"pool_rf_{key.lower()}"
+                fallback_model = get_builtin_carbon_model(fallback_name, db=db)
+                fallback_note = (
+                    "Artefak model tersimpan tidak tersedia di server. Hasil memakai RF referensi "
+                    "yang dikalibrasi untuk AOI ini; metriknya mengukur kesesuaian terhadap raster referensi."
+                )
+                if fallback_model and key in fallback_model["metadata_json"].get("compatible_reference_datasets", []):
+                    logger.warning(
+                        "Saved AGB model artifact unavailable; using AOI reference RF fallback dataset=%s model=%s error=%s",
+                        key, model.get("name"), exc.extra.get("code"),
+                    )
+                    model = fallback_model
+                    method = "reference_raster"
+                    annual_model = True
+                    analysis_year = requested_analysis_year
+                    from app.services.carbon_annual_store import estimate_identity, load_summary
+
+                    annual_identity = estimate_identity(data, model, analysis_year, source_year, scale)
+                    saved_summary = load_summary(db, annual_identity[0])
+                    cached_model_info = saved_summary.get("model_info") if saved_summary else None
+                    try:
+                        image, extras = _random_forest(
+                            reference, calculation_roi, meta, model, analysis_year,
+                            allow_large=bool(data.get("simple_mode")),
+                            cached_model_info=cached_model_info,
+                        )
+                        extras = {**extras, "model_fallback": "aoi_reference_rf", "fallback_note": fallback_note}
+                    except AnalysisError as fit_error:
+                        if fit_error.extra.get("code") != "insufficient_reference_training_samples":
+                            raise
+                        model = None
+                        method = None
+                        annual_model = False
+                        analysis_year = source_year
+                        annual_identity = None
+                        saved_summary = None
+                        cached_model_info = None
+                        map_resolution_m = int(meta["resolution"])
+                        map_resolution_mode = "reference"
+                        simple_baseline = False
+                        image = reference
+                        extras = {
+                            "model_fallback": "reference_raster",
+                            "data_value_kind": _carbon_value_kind(key, meta, None, None, {}),
+                            "fallback_note": (
+                                "Artefak model tersimpan tidak tersedia dan piksel valid di AOI belum cukup "
+                                "untuk kalibrasi RF. Peta menampilkan raster referensi; nilainya bukan estimasi tahunan."
+                            ),
+                        }
+                else:
+                    logger.warning(
+                        "Saved AGB model artifact unavailable and no compatible AOI RF exists; using source raster dataset=%s model=%s error=%s",
+                        key, model.get("name"), exc.extra.get("code"),
+                    )
+                    model = None
+                    method = None
+                    annual_model = False
+                    analysis_year = source_year
+                    annual_identity = None
+                    saved_summary = None
+                    cached_model_info = None
+                    map_resolution_m = int(meta["resolution"])
+                    map_resolution_mode = "reference"
+                    simple_baseline = False
+                    image = reference
+                    extras = {
+                        "model_fallback": "reference_raster",
+                        "data_value_kind": _carbon_value_kind(key, meta, None, None, {}),
+                        "fallback_note": (
+                            "Artefak model tersimpan tidak tersedia di server. Peta menampilkan raster "
+                            "referensi; nilai tidak ditafsirkan sebagai estimasi tahunan."
+                        ),
+                    }
         elif method == "soil_stock_integration":
             image = soilgrids_stock_image(meta["depth_cm"], ee)
         elif method == "ipcc_root_to_shoot":
@@ -562,7 +661,10 @@ def analyze_carbon_pool(db, data):
                              "load_only": bool(data.get("load_only")), "statistics_available": stats is not None,
                              "visualization_mode": visualization_mode,
                              "large_aoi_baseline": simple_baseline,
-                             "method_description": model["description"] if model else meta["description"], **extras,
+                             "method_description": (
+                                 (model["description"] if model else meta["description"])
+                                 + (f" {extras['fallback_note']}" if extras.get("fallback_note") else "")
+                             ), **extras,
                              "map_resolution_m": map_resolution_m,
                              "map_resolution_mode": map_resolution_mode,
                              "map_resolution_crs": WEB_MAP_CRS if model else meta.get("crs"),

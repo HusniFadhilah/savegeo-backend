@@ -1051,7 +1051,13 @@ def analyze_carbon(db: Session, data: dict) -> dict:
     if "aoi" not in data:
         raise AnalysisError("Missing required field: aoi", 400)
 
-    pool_meta = CARBON_DATASET_REGISTRY.get(str(data.get("reference_dataset") or ""), {})
+    reference_key = str(data.get("reference_dataset") or "")
+    pool_meta = (
+        CARBON_DATASET_REGISTRY.get(reference_key)
+        or CARBON_EXTERNAL_REGISTRY.get(reference_key)
+        or CARBON_ARCGIS_REGISTRY.get(reference_key)
+        or {}
+    )
     builtin = get_builtin_carbon_model(data.get("model_name"), db=db)
     if (builtin and not data.get("reference_only") and not data.get("load_only")) or (pool_meta.get("pool_analysis") and (data.get("reference_only") or data.get("load_only") or not data.get("model_name"))):
         if not pool_meta.get("pool_analysis") and not (builtin and (builtin["metadata_json"].get("method") == "saved_reference_ensemble" or (data.get("reference_dataset") == "SPAWN" and builtin["metadata_json"].get("training_mode") == "reference_raster"))):

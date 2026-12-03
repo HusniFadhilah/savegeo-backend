@@ -32,6 +32,7 @@ CARBON_DATASET_REGISTRY: dict[str, dict] = {
         "year":        2010,
         "year_range":  [2010, 2010],
         "transform":   "none",
+        "pool_analysis": True,
         "description": "Global above- and belowground biomass carbon density circa 2010. Training target for WCMC-compatible models.",
         "notes":       "Official Earth Engine band: carbon_tonnes_per_ha. Already in C units — no 0.47 needed.",
     },
@@ -69,6 +70,7 @@ CARBON_DATASET_REGISTRY: dict[str, dict] = {
         "year":        2020,
         "year_range": [2019, 2021],
         "transform":   "multiply_0.47",
+        "pool_analysis": True,
         "description": "NASA GEDI L4B v2 gridded AGBD at 1 km, based on observations from April 2019 to August 2021. MU x 0.47 for carbon.",
         "notes":       "MU is biomass density Mg/ha. Multiply by 0.47 for carbon. Unmasked to 0 for training sampling.",
     },
@@ -86,6 +88,7 @@ CARBON_DATASET_REGISTRY: dict[str, dict] = {
         "year":        2020,
         "year_range": [2019, 2025],
         "transform":   "multiply_0.47",
+        "pool_analysis": True,
         "description": "GEDI L4A monthly footprint AGBD at 25 m, not continuous wall-to-wall coverage. Quality-filtered agbd x 0.47 for carbon.",
         "notes": "Annual median of valid footprints (l4_quality_flag=1, degrade_flag=0); no fallback to a different observation year.",
     },
@@ -126,6 +129,7 @@ CARBON_DATASET_REGISTRY: dict[str, dict] = {
         "description": "GEDI L4D 30 m imputed AGBD from k-NN fusion of GEDI footprint products and Landsat time series. agbd × 0.47 for carbon density.",
         "notes":       "Uses QA == 1 valid pixels where available. Product is centered on target year 2023; date range reflects source GEDI observations in the GEE catalog.",
         "source_year_range": [2019, 2023],
+        "pool_analysis": True,
     },
     "SPAWN": {
         "key":         "SPAWN",
@@ -158,6 +162,7 @@ CARBON_DATASET_REGISTRY: dict[str, dict] = {
         "year":        2010,
         "year_range":  [2010, 2010],
         "transform":   "add_agb_bgb",
+        "pool_analysis": True,
         "description": "Combined aboveground + belowground carbon. Sum of agb and bgb bands, both already Mg C/ha.",
         "notes":       "Output band named 'agb' for pipeline compatibility but represents combined pool. Do not compare directly with aboveground-only datasets.",
     },
@@ -531,6 +536,7 @@ CARBON_EXTERNAL_REGISTRY: dict[str, dict] = {
         "requires_auth":    False,
         "experimental":     False,
         "training_capable": False,
+        "pool_analysis":   True,
         "description":      (
             "Chloris annual above-ground biomass stock. The backend prefers a "
             "licensed Chloris reporting-unit GeoTIFF (including 2024/2025 when licensed) "
@@ -573,6 +579,7 @@ CARBON_EXTERNAL_REGISTRY: dict[str, dict] = {
         "available_years":  list(range(2000, 2024)),
         "time_aware":       False,
         "transform":        "multiply_0.94",  # % cover × 2.0 Mg biomass/ha × 0.47 C fraction ≈ × 0.94
+        "data_value_kind":  "derived",
         "description":      "Hansen GFC v1.11 treecover2000 band as AGB carbon proxy. Forest cover (%) × 0.94 ≈ Mg C/ha. S2 spectral features correlate strongly with tree cover — expected R² 0.4–0.6. PROXY: not a calibrated biomass map.",
         "notes":            "Retained as a first-class reference for existing Hansen-compatible models. Use CTREES_AGB_100M for new calibrated biomass workflows; do not mix model targets across datasets.",
         "attribution":      "Hansen/UMD/Google/USGS/NASA — Global Forest Change v1.11 (2023)",
@@ -588,6 +595,7 @@ CARBON_EXTERNAL_REGISTRY: dict[str, dict] = {
         "nodata":           255,
         "ingestion_method": "cog_rasterio",
         "training_capable": True,
+        "pool_analysis":   True,
         # GEE native dataset for tile visualization (stats/labels still from cog_rasterio)
         "gee_vis_id":   "UMD/hansen/global_forest_change_2023_v1_11",
         "gee_vis_band": "treecover2000",
@@ -716,6 +724,7 @@ CARBON_EXTERNAL_REGISTRY: dict[str, dict] = {
         "nodata":           -9999,
         "ingestion_method": "cog_rasterio",
         "training_capable": True,
+        "pool_analysis":   True,
     },
 }
 # fmt: on
@@ -1237,6 +1246,24 @@ def _loader_simard(entry, dataset_year, roi, unmask, ee):
     return hansen.select("treecover2000").multiply(2.0).rename("agb")
 
 
+def _loader_hansen_proxy(entry, dataset_year, roi, unmask, ee):
+    """Load the explicitly derived Hansen tree-cover carbon proxy."""
+    image = ee.Image(entry.get("gee_vis_id") or entry["tile_url_template"])
+    treecover = image.select("treecover2000").multiply(0.94)
+    if entry.get("mask_lossyear"):
+        # Hansen lossyear values 1..23 represent loss in 2001..2023.
+        # Keep baseline tree cover that had not yet been lost by the chosen year.
+        latest_loss_code = max(0, min(23, int(dataset_year) - 2000))
+        loss_year = image.select("lossyear")
+        treecover = treecover.updateMask(loss_year.eq(0).Or(loss_year.gt(latest_loss_code)))
+    return treecover.rename("agb")
+
+
+def _loader_chloris(entry, dataset_year, roi, unmask, ee):
+    """Load configured/licensed or public Chloris COG through the shared resolver."""
+    return load_external_carbon_reference_ee(entry["key"], dataset_year, roi=roi)
+
+
 _LOADERS = {
     "WCMC":               _loader_wcmc,
     "ESA_CCI":            _loader_esa_cci,
@@ -1252,4 +1279,12 @@ _LOADERS = {
     "ESA_CCI_SATIO_AGB":  _loader_esa_cci_satio_agb,
     "Simard":             _loader_simard,
 }
-_LOADERS.update({key: _loader_pool_reference for key, meta in CARBON_DATASET_REGISTRY.items() if meta.get("pool_analysis")})
+for _key, _meta in CARBON_DATASET_REGISTRY.items():
+    if _meta.get("pool_analysis"):
+        # Preserve specialized loaders for GEDI, ORNL, WCMC, and other sources.
+        _LOADERS.setdefault(_key, _loader_pool_reference)
+
+# External references can also be used as raster targets for a per-analysis RF.
+# Their public COG tile path remains the source layer shown in the UI.
+_LOADERS["HANSEN_TREECOVER_AGB_PROXY"] = _loader_hansen_proxy
+_LOADERS["CHLORIS_AGB_STOCK"] = _loader_chloris

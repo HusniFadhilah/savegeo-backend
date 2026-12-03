@@ -81,9 +81,15 @@ def saved_model_image(roi, model, dataset_meta, analysis_year=None):
     root = get_settings().model_path.resolve()
     path = (root / info["frozen_ensemble_file"]).resolve()
     if path.parent != root or not path.is_file():
-        raise AnalysisError("Artefak model tersimpan belum tersedia pada backend ini.", 503)
+        raise AnalysisError(
+            "Artefak model tersimpan belum tersedia pada backend ini.", 503,
+            extra={"code": "saved_model_artifact_unavailable"},
+        )
     if hashlib.sha256(path.read_bytes()).hexdigest() != info["artifact_sha256"]:
-        raise AnalysisError("Checksum artefak model tidak sesuai. Deploy ulang paket model yang lengkap.", 503)
+        raise AnalysisError(
+            "Checksum artefak model tidak sesuai. Deploy ulang paket model yang lengkap.", 503,
+            extra={"code": "saved_model_artifact_checksum_mismatch"},
+        )
     artifact = _read_artifact(str(path), path.stat().st_mtime_ns)
     covariate_year = int(analysis_year or info["covariate_year"])
     detritus_model = info.get("target_pool") in {"litter_carbon", "deadwood_carbon"} or info.get(
