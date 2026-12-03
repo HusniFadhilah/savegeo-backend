@@ -46,6 +46,12 @@ def list_carbon_models(
             results.append(model)
             names.add(model["name"])
 
+    uploaded_compatible_keys = {
+        key
+        for model in results
+        for key in get_compatible_datasets(model.get("metadata_json") or {})
+    }
+
     if gee_deployable is not True:
         granite = granite_biomass_model()
         if granite and (requested_key is None or requested_key in granite["metadata_json"].get("compatible_reference_datasets", [])):
@@ -56,6 +62,13 @@ def list_carbon_models(
     if gee_deployable is not False:
         for model in builtin_carbon_models(target_dataset, db=db, include_fallback=include_fallback):
             metadata = model.get("metadata_json") or {}
+            if (
+                not include_fallback
+                and model.get("name", "").startswith("pool_rf_")
+                and canonical_carbon_dataset_key(metadata.get("target_dataset_key", ""))
+                in uploaded_compatible_keys
+            ):
+                continue
             if requested_key and requested_key not in get_compatible_datasets(metadata):
                 continue
             if gee_deployable is not None and bool(metadata.get("gee_deployable")) != gee_deployable:

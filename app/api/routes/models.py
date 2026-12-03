@@ -26,7 +26,7 @@ def models_list_legacy(model_type: str = "carbon", db: Session = Depends(get_db)
 def models_list(
     model_type: str | None = None,
     include_inactive: bool = False,
-    include_fallback: bool = Query(default=False),
+    include_fallback: bool = False,
     target_dataset: str | None = None,
     gee_deployable: bool | None = None,
     db: Session = Depends(get_db),
