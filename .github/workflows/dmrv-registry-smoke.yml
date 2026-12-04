@@ -1,0 +1,123 @@
+name: dMRV production registry smoke test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  registry-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: production
+    concurrency:
+      group: savegeo-backend-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    env:
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+      DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
+      DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+      BACKEND_REMOTE_DIR: ${{ secrets.BACKEND_REMOTE_DIR }}
+      VPN_CONFIG_B64: ${{ secrets.VPN_CONFIG_B64 }}
+      VPN_AUTH_B64: ${{ secrets.VPN_AUTH_B64 }}
+      SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+      DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
+    steps:
+      - name: Validate production access
+        run: |
+          set -euo pipefail
+          missing=()
+          for name in DEPLOY_HOST DEPLOY_SSH_PORT DEPLOY_USER BACKEND_REMOTE_DIR \
+            VPN_CONFIG_B64 VPN_AUTH_B64 SSH_KNOWN_HOSTS DEPLOY_SSH_PRIVATE_KEY; do
+            if [[ -z "${!name:-}" ]]; then missing+=("$name"); fi
+          done
+          if (( ${#missing[@]} > 0 )); then
+            printf 'Missing production GitHub Secrets: %s\n' "${missing[*]}" >&2
+            exit 1
+          fi
+          [[ "$DEPLOY_SSH_PORT" =~ ^[0-9]+$ ]] && (( DEPLOY_SSH_PORT > 0 && DEPLOY_SSH_PORT < 65536 ))
+          [[ "$BACKEND_REMOTE_DIR" =~ ^/[A-Za-z0-9_./-]+$ ]] && [[ "$BACKEND_REMOTE_DIR" != *..* ]]
+          printf '%s' "$VPN_CONFIG_B64" | base64 --decode > "$RUNNER_TEMP/vpn-config-check.ovpn"
+          printf '%s' "$VPN_AUTH_B64" | base64 --decode > "$RUNNER_TEMP/vpn-auth-check.txt"
+          test -s "$RUNNER_TEMP/vpn-config-check.ovpn"
+          test -s "$RUNNER_TEMP/vpn-auth-check.txt"
+          rm -f "$RUNNER_TEMP/vpn-config-check.ovpn" "$RUNNER_TEMP/vpn-auth-check.txt"
+
+      - name: Install VPN and SSH tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y openvpn netcat-openbsd
+
+      - name: Connect to production VPN
+        run: |
+          set -euo pipefail
+          printf '%s' "$VPN_CONFIG_B64" | base64 --decode > "$RUNNER_TEMP/client.ovpn"
+          printf '%s' "$VPN_AUTH_B64" | base64 --decode > "$RUNNER_TEMP/vpn-auth.txt"
+          chmod 600 "$RUNNER_TEMP/client.ovpn" "$RUNNER_TEMP/vpn-auth.txt"
+          sudo openvpn --config "$RUNNER_TEMP/client.ovpn" \
+            --auth-user-pass "$RUNNER_TEMP/vpn-auth.txt" \
+            --daemon --log "$RUNNER_TEMP/openvpn.log"
+          for _ in $(seq 1 30); do
+            if nc -z -w 3 "$DEPLOY_HOST" "$DEPLOY_SSH_PORT"; then exit 0; fi
+            sleep 3
+          done
+          sudo cat "$RUNNER_TEMP/openvpn.log" >&2 || true
+          exit 1
+
+      - name: Configure pinned SSH host verification
+        run: |
+          set -euo pipefail
+          install -d -m 0700 "$HOME/.ssh"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 0600 "$HOME/.ssh/known_hosts"
+          umask 077
+          printf '%s\n' "$DEPLOY_SSH_PRIVATE_KEY" > "$RUNNER_TEMP/deploy_key"
+          ssh-keygen -y -f "$RUNNER_TEMP/deploy_key" > /dev/null
+
+      - name: Fetch one public registry project without writing to SaveGeo
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/dmrv-registry-smoke.py" <<'PY'
+          from app.services.dmrv import registry_connector
+          from app.services.dmrv.errors import DmrvError
+
+          config = registry_connector.status()
+          if not config["configured"]:
+              print("::error::dMRV registry smoke failed: production connector is not configured.")
+              raise SystemExit(1)
+          if config["provider"] != "verra_gateway":
+              print("::error::dMRV registry smoke failed: no approved public fixture exists for the configured provider.")
+              raise SystemExit(1)
+
+          try:
+              result = registry_connector.fetch("Verra Registry", "674")
+          except DmrvError as exc:
+              print(f"::error::dMRV registry smoke failed: {exc.code}")
+              raise SystemExit(1) from None
+          except Exception as exc:
+              print(f"::error::dMRV registry smoke failed: {type(exc).__name__}")
+              raise SystemExit(1) from None
+
+          print(
+              "dMRV registry smoke passed: "
+              f"provider=verra_gateway; rows={len(result.rows)}; "
+              "read_only=true; savegeo_database_writes=0"
+          )
+          PY
+          ssh -T -o BatchMode=yes -o IdentitiesOnly=yes \
+            -i "$RUNNER_TEMP/deploy_key" \
+            -p "$DEPLOY_SSH_PORT" \
+            "$DEPLOY_USER@$DEPLOY_HOST" \
+            "cd '$BACKEND_REMOTE_DIR' && docker compose -f docker-compose.prod.yml exec -T api python -" \
+            < "$RUNNER_TEMP/dmrv-registry-smoke.py"
+
+      - name: Remove temporary VPN and SSH material
+        if: always()
+        run: |
+          sudo pkill -x openvpn || true
+          rm -f "$RUNNER_TEMP/client.ovpn" "$RUNNER_TEMP/vpn-auth.txt" \
+            "$RUNNER_TEMP/deploy_key" "$RUNNER_TEMP/dmrv-registry-smoke.py"
+
