@@ -45,6 +45,7 @@ class UploadedModel(Base):
     # this codebase reads the raw column, so switching representation is safe.
     metadata_json: Mapped[dict | None] = mapped_column(JSONB)
     uploaded_by: Mapped[int | None] = mapped_column(ForeignKey("admin_users.id", ondelete="SET NULL"))
+    imported_by: Mapped[int | None] = mapped_column(ForeignKey("admin_users.id", ondelete="SET NULL"))
     uploaded_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=lambda: dt.datetime.now(dt.UTC))
     updated_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: dt.datetime.now(dt.UTC), onupdate=lambda: dt.datetime.now(dt.UTC)
@@ -52,6 +53,9 @@ class UploadedModel(Base):
 
     uploader: Mapped[AdminUser | None] = relationship(
         "AdminUser", foreign_keys=lambda: [UploadedModel.uploaded_by], backref="uploaded_models"
+    )
+    importer: Mapped[AdminUser | None] = relationship(
+        "AdminUser", foreign_keys=lambda: [UploadedModel.imported_by]
     )
 
     def _base_dict(self) -> dict:
@@ -81,6 +85,7 @@ class UploadedModel(Base):
     def to_dict(self, include_path: bool = False) -> dict:
         data = self._base_dict()
         data["uploaded_by"] = self.uploader.username if self.uploader else None
+        data["imported_by"] = self.importer.username if self.importer else None
         if include_path:
             data["filepath"] = self.filepath
         return data

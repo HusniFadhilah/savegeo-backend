@@ -69,6 +69,20 @@ def test_registered_model_outside_root_cannot_be_loaded(tmp_path, monkeypatch):
     assert uploaded_model_repo.get_active_model_path(db, "carbon") is None
 
 
+def test_pickle_record_does_not_fall_back_to_sibling_onnx(tmp_path, monkeypatch):
+    root = tmp_path / "models"
+    root.mkdir()
+    (root / "legacy.onnx").write_bytes(b"onnx sibling is not the registered pickle")
+    row = SimpleNamespace(filepath=str(root / "legacy.pkl"), filename="legacy.pkl",
+                           artifact_sha256=hashlib.sha256(b"onnx sibling is not the registered pickle").hexdigest())
+    query = SimpleNamespace(first=lambda: row)
+    query.filter_by = lambda **_kwargs: query
+    monkeypatch.setattr(uploaded_model_repo, "_has_current_review", lambda *_args: True)
+    monkeypatch.setattr(uploaded_model_repo, "get_settings", lambda: SimpleNamespace(model_path=root))
+    db = SimpleNamespace(query=lambda _model: query)
+    assert uploaded_model_repo.get_active_model_path(db, "carbon", "legacy") is None
+
+
 def test_catalog_editor_cannot_upload_executable_model():
     editor = SimpleNamespace(role_id=1, role=SimpleNamespace(permissions=[SimpleNamespace(code="model.write")]))
     with pytest.raises(HTTPException) as error:

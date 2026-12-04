@@ -3,7 +3,7 @@
 Input is a georeferenced feature stack in the band's documented order. This
 does not turn an untrained foundation backbone into a land-cover classifier.
 TorchScript wrappers must accept NCHW tensors and return N,K,H,W logits;
-joblib estimators must predict the raw class codes in the schema.
+ONNX classifiers must return class labels and per-class probabilities.
 """
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ def main() -> None:
     parser.add_argument("--model", type=Path, required=True)
     parser.add_argument("--schema", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--backend", choices=["joblib", "torchscript"], required=True)
+    parser.add_argument("--backend", choices=["onnx", "torchscript"], required=True)
     parser.add_argument("--year", type=int, required=True)
     parser.add_argument("--tile-size", type=int, default=256)
     parser.add_argument("--halo", type=int, default=32)
@@ -54,11 +54,18 @@ def main() -> None:
     std = np.asarray(schema["std"], dtype=np.float32)[:, None, None]
     if len(mean) != len(bands) or len(std) != len(bands) or np.any(std <= 0):
         parser.error("mean/std must match the trained model's input bands; std must be positive")
-    if args.backend == "joblib":
-        import joblib
-        model = joblib.load(args.model)  # Only load a trusted, locally trained artifact.
-        if not hasattr(model, "predict_proba") or not set(model.classes_).issubset(set(codes)):
-            parser.error("classifier must expose predict_proba and raw class codes from the schema")
+    if args.backend == "onnx":
+        from app.inference.safe_model import validate_onnx
+        import onnxruntime as ort
+        if args.model.suffix.lower() != ".onnx" or args.model.is_symlink():
+            parser.error("ONNX backend requires a regular .onnx file")
+        raw_model = args.model.read_bytes()
+        validate_onnx(raw_model)
+        model = ort.InferenceSession(raw_model, providers=["CPUExecutionProvider"])
+        input_names = model.get_inputs()
+        if len(input_names) != 1 or len(input_names[0].shape) != 2 or input_names[0].shape[1] not in (None, len(bands)):
+            parser.error("ONNX classifier must accept one [batch, band_count] input")
+        model_input_name = input_names[0].name
     else:
         import torch
         model = torch.jit.load(str(args.model), map_location=args.device).eval()
@@ -85,11 +92,37 @@ def main() -> None:
                     features[:, ~valid] = 0
                     labels = np.full((size, size), -9999, dtype=np.float32)
                     confidence = np.full_like(labels, -9999)
-                    if args.backend == "joblib":
+                    if args.backend == "onnx":
                         if valid.any():
                             table = features[:, valid].T
-                            labels[valid] = model.predict(table)
-                            confidence[valid] = model.predict_proba(table).max(axis=1)
+                            results = model.run(None, {model_input_name: table.astype(np.float32, copy=False)})
+                            label_result = np.asarray(results[0]).reshape(-1) if results else np.array([])
+                            probability_result = results[-1] if len(results) > 1 else None
+                            if isinstance(probability_result, list) and probability_result and isinstance(probability_result[0], dict):
+                                row_labels, row_confidence = [], []
+                                for index, probabilities in enumerate(probability_result):
+                                    if not probabilities:
+                                        raise ValueError("ONNX classifier returned an empty probability map")
+                                    winner = max(probabilities, key=probabilities.get)
+                                    row_labels.append(label_result[index] if label_result.size == len(probability_result) else int(winner))
+                                    row_confidence.append(float(probabilities[winner]))
+                                predicted, certainty = np.asarray(row_labels), np.asarray(row_confidence)
+                            elif probability_result is not None:
+                                probabilities = np.asarray(probability_result)
+                                if probabilities.ndim != 2 or probabilities.shape[0] != table.shape[0]:
+                                    raise ValueError("ONNX classifier returned invalid probabilities")
+                                class_codes = np.asarray(schema.get("model_class_codes", codes[:probabilities.shape[1]]), dtype=np.int32)
+                                if len(class_codes) != probabilities.shape[1] or not set(class_codes).issubset(set(codes)):
+                                    raise ValueError("model_class_codes must match the ONNX probability columns")
+                                winners = probabilities.argmax(axis=1)
+                                predicted = label_result if label_result.size == table.shape[0] else class_codes[winners]
+                                certainty = probabilities.max(axis=1)
+                            else:
+                                raise ValueError("ONNX classifier must return probabilities")
+                            if not set(np.asarray(predicted).astype(int).tolist()).issubset(set(codes)):
+                                raise ValueError("ONNX classifier returned class codes outside the schema")
+                            labels[valid] = predicted
+                            confidence[valid] = certainty
                     else:
                         with torch.inference_mode():
                             logits = model(torch.from_numpy(features[None]).to(args.device))

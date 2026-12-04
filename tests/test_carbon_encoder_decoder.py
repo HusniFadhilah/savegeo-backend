@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from pyproj import Transformer
 from rasterio.transform import from_origin
 
 try:
@@ -74,6 +75,28 @@ def test_sensor_modes_have_explicit_channel_order_and_align_masks():
     assert not result["valid_mask"][2, 2]  # radar no-data retained after nearest mask warp
     assert np.all(result["data"][:, ~result["valid_mask"]] == 0)
     assert result["provenance"]["transformations"][1]["resampling"] == "bilinear_values_nearest_mask"
+
+
+def test_sensor_grid_with_different_crs_is_reprojected_to_declared_target():
+    project = Transformer.from_crs("EPSG:4326", "EPSG:3857", always_xy=True)
+    left, top = project.transform(0, 4)
+    right, bottom = project.transform(4, 0)
+    radar = SensorRaster(
+        data=np.stack([np.full((2, 2), -10), np.full((2, 2), -15)]).astype(np.float32),
+        band_names=("VV", "VH"),
+        crs="EPSG:3857",
+        transform=from_origin(left, top, (right - left) / 2, (top - bottom) / 2),
+        metadata={"collection": "COPERNICUS/S1_GRD"},
+    )
+    target = TargetGrid("EPSG:4326", from_origin(0, 4, 1, 1), 4, 4)
+
+    result = align_sensor_rasters({"radar": radar}, target, sensor_mode="radar_only")
+
+    assert result["data"].shape == (3, 4, 4)
+    assert result["valid_mask"].any()
+    transform = result["provenance"]["transformations"][0]
+    assert transform["source_crs"] == "EPSG:3857"
+    assert transform["target_crs"] == "EPSG:4326"
 
 
 def test_optical_only_and_radar_only_have_distinct_input_configs():

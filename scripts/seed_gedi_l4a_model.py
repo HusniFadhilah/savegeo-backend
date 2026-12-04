@@ -12,11 +12,13 @@ Usage:
 from __future__ import annotations
 
 import json
+import hashlib
 import shutil
 from datetime import UTC, datetime
 from pathlib import Path
 
 from app.core.config import get_settings
+from app.db.models.audit_log import AuditLog
 from app.db.models.uploaded_model import UploadedModel
 from app.db.session import SessionLocal
 
@@ -57,19 +59,39 @@ def seed_gedi_l4a_model() -> None:
             raise RuntimeError(f"Source model '{SOURCE_MODEL_NAME}' was not found in uploaded_models.")
 
         source_path = Path(source.filepath)
+        model_root = settings.model_path.resolve()
+        if (source_path.suffix.lower() != ".onnx" or source_path.is_symlink()
+                or not source_path.resolve().is_relative_to(model_root)):
+            raise RuntimeError("Source must be a regular ONNX artifact; convert trusted legacy files in the isolated converter first.")
         source_json = source_path.with_suffix(".json")
-        source_clf = source_path.with_name((source.metadata_json or {}).get("gee_classifier_path", ""))
-        if not source_path.exists():
+        classifier_filename = (source.metadata_json or {}).get("gee_classifier_path")
+        if not isinstance(classifier_filename, str) or Path(classifier_filename).name != classifier_filename:
+            raise RuntimeError("Source classifier filename is invalid")
+        source_clf = source_path.with_name(classifier_filename)
+        if not source_path.is_file() or source_path.stat().st_size > 128 * 1024 * 1024:
             raise RuntimeError(f"Source model file not found: {source_path}")
-        if not source_clf.exists():
+        if source_json.is_symlink() or not source_json.is_file():
+            raise RuntimeError(f"Source model metadata file is not a regular file: {source_json}")
+        if source_clf.is_symlink() or not source_clf.is_file() or not source_clf.resolve().is_relative_to(model_root):
             raise RuntimeError(f"Source GEE classifier file not found: {source_clf}")
+        from app.inference.safe_model import validate_onnx
+        source_bytes = source_path.read_bytes()
+        validate_onnx(source_bytes)
+        source_digest = hashlib.sha256(source_bytes).hexdigest()
+        if source.artifact_sha256 and source.artifact_sha256 != source_digest:
+            raise RuntimeError("Source ONNX artifact hash does not match its registry record")
 
-        target_pkl = target_dir / f"{TARGET_MODEL_NAME}.pkl"
+        target_onnx = target_dir / f"{TARGET_MODEL_NAME}.onnx"
         target_json = target_dir / f"{TARGET_MODEL_NAME}.json"
         target_clf = target_dir / f"{TARGET_MODEL_NAME}.gee_clf.json"
 
-        shutil.copy2(source_path, target_pkl)
+        for target in (target_onnx, target_json, target_clf):
+            if target.exists() or target.is_symlink():
+                raise RuntimeError(f"Refusing to overwrite existing model artifact: {target}")
+        shutil.copy2(source_path, target_onnx)
         shutil.copy2(source_clf, target_clf)
+        if hashlib.sha256(target_onnx.read_bytes()).hexdigest() != source_digest:
+            raise RuntimeError("Copied ONNX artifact does not match its source digest")
 
         metadata = dict(source.metadata_json or {})
         if source_json.exists():
@@ -101,7 +123,10 @@ def seed_gedi_l4a_model() -> None:
                 "gee_classifier_path": target_clf.name,
                 "gee_deployable": True,
                 "gee_algorithm_type": "native_classifier",
-                "is_production_ready": True,
+                "is_production_ready": False,
+                "format": "onnx",
+                "artifact_sha256": hashlib.sha256(target_onnx.read_bytes()).hexdigest(),
+                "provenance_status": "copied_from_registry_record_unverified",
                 "seeded_from_model": SOURCE_MODEL_NAME,
                 "seeded_at": datetime.now(UTC).isoformat(),
                 "l4a_note": (
@@ -123,12 +148,15 @@ def seed_gedi_l4a_model() -> None:
 
         row.display_name = TARGET_DISPLAY_NAME
         row.algorithm = metadata.get("algorithm", "hist_gradient_boosting")
-        row.filename = target_pkl.name
-        row.filepath = str(target_pkl.resolve())
-        row.file_size_kb = round(target_pkl.stat().st_size / 1024, 2)
-        row.is_active = True
+        row.filename = target_onnx.name
+        row.filepath = str(target_onnx.resolve())
+        row.file_size_kb = round(target_onnx.stat().st_size / 1024, 2)
+        row.artifact_sha256 = metadata["artifact_sha256"]
+        row.is_active = False
         row.is_default = False
-        row.is_legacy = False
+        row.is_legacy = True
+        row.lifecycle_state = "experimental"
+        row.approved_by = row.approved_at = row.approval_digest = None
         row.description = (
             "GEDI L4A Monthly-compatible carbon model seeded from the validated "
             "Indonesia-wide GEDI S2/DEM HGB model; spatial CV R2 >= 0.5."
@@ -138,10 +166,14 @@ def seed_gedi_l4a_model() -> None:
         row.feature_names = metadata.get("feature_names") or source.feature_names
         row.metadata_json = metadata
 
+        db.flush()
+        db.add(AuditLog(admin_user_id=None, action="model.import", resource_type="uploaded_model",
+            resource_id=str(row.id), detail={"artifact_sha256": metadata["artifact_sha256"],
+                "lifecycle_state": "experimental", "source": SOURCE_MODEL_NAME}))
         db.commit()
         print(
-            f"Seeded {TARGET_MODEL_NAME}: R2={metrics['cv_metrics']['r2_mean']:.4f}, "
-            f"model={target_pkl}, gee_classifier={target_clf}"
+            f"Seeded inactive {TARGET_MODEL_NAME}: R2={metrics['cv_metrics']['r2_mean']:.4f}, "
+            f"model={target_onnx}, gee_classifier={target_clf}"
         )
     finally:
         db.close()

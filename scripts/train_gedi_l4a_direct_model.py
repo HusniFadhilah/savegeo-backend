@@ -25,7 +25,6 @@ import random
 from datetime import UTC, datetime
 from pathlib import Path
 
-import joblib
 import numpy as np
 import pandas as pd
 from sklearn.ensemble import ExtraTreesRegressor, HistGradientBoostingRegressor, RandomForestRegressor
@@ -37,6 +36,8 @@ from sklearn.compose import TransformedTargetRegressor
 from sklearn.preprocessing import StandardScaler
 
 from app.core.config import get_settings
+from app.db.models.audit_log import AuditLog
+from app.inference.carbon_model import CarbonEstimationModel
 from app.db.models.uploaded_model import UploadedModel
 from app.db.session import SessionLocal
 
@@ -373,14 +374,21 @@ def register_model(model_path: Path, clf_path: Path, metadata: dict, metrics: di
         row.filename = model_path.name
         row.filepath = str(model_path.resolve())
         row.file_size_kb = round(model_path.stat().st_size / 1024, 2)
-        row.is_active = True
+        row.is_active = False
         row.is_default = False
         row.is_legacy = False
+        row.lifecycle_state = "experimental"
+        row.approved_by = row.approved_at = row.approval_digest = None
+        row.artifact_sha256 = metadata.get("artifact_sha256")
         row.description = "Direct GEDI L4A Monthly footprint-trained carbon model with spatial validation."
         row.version = metadata["version"]
         row.metrics = metrics
         row.feature_names = FEATURE_NAMES
         row.metadata_json = metadata
+        db.flush()
+        db.add(AuditLog(admin_user_id=None, action="model.create", resource_type="uploaded_model",
+            resource_id=str(row.id), detail={"artifact_sha256": metadata.get("artifact_sha256"),
+                "lifecycle_state": "experimental", "source": "training_job"}))
         db.commit()
     finally:
         db.close()
@@ -434,11 +442,12 @@ def main() -> None:
     if best["selection_r2"] < args.min_r2:
         raise RuntimeError(f"Best direct L4A R2={best['selection_r2']:.4f}, below threshold {args.min_r2}.")
 
-    model_path = out_dir / f"{MODEL_SLUG}.pkl"
+    model_path = out_dir / f"{MODEL_SLUG}.onnx"
     json_path = out_dir / f"{MODEL_SLUG}.json"
     clf_path = out_dir / f"{MODEL_SLUG}.gee_clf.json"
+    if model_path.exists() or model_path.is_symlink():
+        raise RuntimeError(f"Refusing to overwrite an existing immutable model artifact: {model_path}")
 
-    joblib.dump({"model": estimator, "scaler": None, "feature_names": FEATURE_NAMES}, model_path)
     serialized = train_gee_native_classifier(df, best["algorithm"], args.seed)
     clf_path.write_text(serialized, encoding="utf-8")
 
@@ -478,7 +487,9 @@ def main() -> None:
         "gee_algorithm_type": "native_classifier",
         "gee_classifier_path": clf_path.name,
         "gee_feature_names": FEATURE_NAMES,
-        "is_production_ready": True,
+        "is_production_ready": False,
+        "format": "onnx",
+        "provenance_status": "training_run_not_independently_reviewed",
         "spatial_split_method": f"GroupKFold(grid_id, {args.grid_deg} deg)",
         "limitations": [
             "Trained from GEDI L4A footprint observations, not field plot measurements.",
@@ -488,7 +499,13 @@ def main() -> None:
         "experiment_dir": str(experiment_dir),
         "experiment_results": all_rows,
     }
-    json_path.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+    exported_model = CarbonEstimationModel(best["algorithm"])
+    exported_model.model = estimator
+    exported_model.scaler = None
+    exported_model.feature_names = FEATURE_NAMES
+    exported_model.metadata = metadata
+    exported_model.save(str(model_path))
+    metadata = json.loads(json_path.read_text(encoding="utf-8"))
 
     metrics = {
         "train_metrics": metadata["train_metrics"],
@@ -499,7 +516,7 @@ def main() -> None:
         "scaled_features": False,
     }
     register_model(model_path, clf_path, metadata, metrics)
-    print(f"registered {MODEL_SLUG} algorithm={best['algorithm']} R2={metrics['cv_metrics']['r2_mean']:.4f}")
+    print(f"registered inactive {MODEL_SLUG} algorithm={best['algorithm']} R2={metrics['cv_metrics']['r2_mean']:.4f}")
 
 
 if __name__ == "__main__":

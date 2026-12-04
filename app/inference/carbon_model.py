@@ -60,31 +60,6 @@ except ImportError:
 logger = logging.getLogger(__name__)
 
 
-def _model_load_error_message(filepath: Path, metadata: dict, exc: Exception) -> str:
-    """Return a user-facing message for common sklearn/joblib incompatibilities."""
-    try:
-        import sklearn
-        sklearn_version = sklearn.__version__
-    except Exception:  # noqa: BLE001 - version is just for a diagnostic message, never worth failing over
-        sklearn_version = "unknown"
-
-    raw = str(exc)
-    if "__pyx_unpickle_CyHalfSquaredError" in raw or "CyHalfSquaredError" in raw:
-        return (
-            f"Model '{filepath.with_suffix('.pkl').name}' tidak kompatibel dengan "
-            f"versi scikit-learn yang sedang berjalan ({sklearn_version}). "
-            "Install dependency backend sesuai requirements.txt "
-            "(scikit-learn==1.3.2), lalu restart backend. "
-            "Alternatif: latih ulang / upload ulang model dengan versi scikit-learn saat ini. "
-            f"Detail asli: {raw}"
-        )
-
-    return (
-        f"Gagal membuka model '{filepath.with_suffix('.pkl').name}' "
-        f"(algorithm={metadata.get('algorithm', 'unknown')}, sklearn={sklearn_version}): {raw}"
-    )
-
-
 def _build_supported_algorithms():
     """Build the supported algorithms dict dynamically based on available packages."""
     if not SKLEARN_AVAILABLE:
@@ -306,6 +281,8 @@ class CarbonEstimationModel:
         """Export a data-only estimator and JSON preprocessing state."""
         from app.inference.safe_model import export_estimator
         target_path = Path(filepath)
+        if target_path.suffix.lower() != ".onnx":
+            raise ValueError("Model exports must use an explicit .onnx path")
         target_path.parent.mkdir(parents=True, exist_ok=True)
         if not self.feature_names:
             raise ValueError("Train the model before exporting")
@@ -325,7 +302,9 @@ class CarbonEstimationModel:
     def load(cls, filepath: str) -> 'CarbonEstimationModel':
         """Load ONNX + JSON only. Legacy pickle conversion is an offline operation."""
         target_path = Path(filepath)
-        model_path = target_path.with_suffix('.onnx')
+        if target_path.suffix.lower() != ".onnx":
+            raise ValueError("Model loading requires an explicit ONNX (.onnx) path; pickle/joblib files are unsupported")
+        model_path = target_path
         if not model_path.is_file() or model_path.is_symlink():
             raise ValueError("Model requires a verified ONNX export before it can be used")
         metadata_path = target_path.with_suffix('.json')

@@ -1,4 +1,4 @@
-"""One-off import of legacy `backend/saved_models/*.pkl` files into the `uploaded_models`
+"""One-off import of legacy `backend/var/saved_models/*.onnx` files into the `uploaded_models`
 table. Not run automatically at startup (unlike the old Flask app) — run manually when
 migrating an existing deployment's model files.
 

@@ -92,10 +92,50 @@ def export_carbon_statistics_csv(
 
 @router.get("/carbon/segmentation/models", dependencies=[Depends(get_current_app_viewer)])
 def list_carbon_segmentation_models():
-    """Expose experimental segmentation contracts without claiming weights or validation."""
+    """Expose the hosted Dynamic World product and SaveGeo's experimental model contracts."""
     from app.inference.carbon_encoder_decoder import segmentation_model_catalog
+    from app.registries.landcover_dataset_registry import LAND_COVER_LEGENDS
 
-    return segmentation_model_catalog()
+    catalog = segmentation_model_catalog()
+    legend = LAND_COVER_LEGENDS["Dynamic_World"]
+    catalog["models"].insert(0, {
+        "id": "dynamic_world_v1",
+        "name": "Dynamic World V1 · Google + WRI",
+        "architecture": "Semantic segmentation · hosted Earth Engine predictions",
+        "release_status": "operational_external_predictions",
+        "inference_available": True,
+        # Predictions are hosted in Earth Engine; SaveGeo does not download or
+        # redistribute the model checkpoint.
+        "weights_available": False,
+        "class_schema": "DYNAMIC_WORLD_9_CLASS",
+        "class_schema_version": "1",
+        "class_order": sorted(legend, key=int),
+        "class_map": {key: {"label": value["label"], "color": value["color"]}
+                       for key, value in legend.items()},
+        "label_source": "Google + World Resources Institute (Dynamic World)",
+        "label_license": "CC BY 4.0 · Dynamic World; modified Copernicus Sentinel-2 data",
+        "sensor_mode": "Sentinel-2 L1C · hosted predictions",
+        "channel_order": [],
+        "sensor_modes_evaluated": ["Sentinel-2 L1C"],
+        "validation": {
+            "type": "external_global_product_no_single_design_based_oa",
+            "metrics": None,
+            "holdout": None,
+        },
+        "availability_reason": (
+            "Prediksi kelas tersedia dari koleksi Dynamic World di Earth Engine. "
+            "Gunakan ambang keyakinan untuk menyaring piksel dengan probabilitas rendah."
+        ),
+        "inference_mode": "hosted_predictions",
+        "resolution_m": 10,
+        "coverage": "Global",
+        "source_url": "https://developers.google.com/earth-engine/datasets/catalog/GOOGLE_DYNAMICWORLD_V1",
+    })
+    catalog["separation_note"] = (
+        "Dynamic World supplies hosted class predictions. SaveGeo's experimental U-Net "
+        "and continuous carbon-stock regression remain separate models and evaluations."
+    )
+    return catalog
 
 
 @router.get("/carbon/extensions/catalog", dependencies=[Depends(get_current_app_viewer)])

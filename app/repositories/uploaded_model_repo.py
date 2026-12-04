@@ -53,14 +53,19 @@ def _has_current_review(db: Session, model: UploadedModel) -> bool:
     from app.services import model_evaluation_storage
     from app.services.model_lifecycle import has_current_approval
 
-    evaluation = db.query(UploadedModelEvaluation).filter_by(model_id=model.id).order_by(
-        UploadedModelEvaluation.created_at.desc(), UploadedModelEvaluation.id.desc()).first()
-    return bool(
-        evaluation
-        and evaluation.artifact_sha256 == model.artifact_sha256
-        and model_evaluation_storage.exists(evaluation.dataset_storage_path)
-        and has_current_approval(db, model, evaluation)
-    )
+    try:
+        evaluation = db.query(UploadedModelEvaluation).filter_by(model_id=model.id).order_by(
+            UploadedModelEvaluation.created_at.desc(), UploadedModelEvaluation.id.desc()).first()
+        return bool(
+            evaluation
+            and evaluation.artifact_sha256 == model.artifact_sha256
+            and model_evaluation_storage.verify(
+                evaluation.id, evaluation.dataset_sha256, evaluation.dataset_storage_path
+            )
+            and has_current_approval(db, model, evaluation)
+        )
+    except Exception:  # noqa: BLE001 - unavailable/invalid evaluation evidence blocks inference
+        return False
 
 
 def get_active_model_path(db: Session, model_type: str, model_name: str | None = None) -> str | None:
@@ -73,8 +78,6 @@ def get_active_model_path(db: Session, model_type: str, model_name: str | None =
     root = settings.model_path.resolve()
 
     def safe_model_file(path: Path) -> str | None:
-        if path.suffix.lower() in {".pkl", ".joblib"}:
-            path = path.with_suffix(".onnx")
         if path.is_symlink():
             return None
         resolved = path.resolve()
@@ -111,7 +114,7 @@ def get_active_model_path(db: Session, model_type: str, model_name: str | None =
     return None
 
 
-def import_legacy_models(db: Session, saved_models_dir: str) -> dict:
+def import_legacy_models(db: Session, saved_models_dir: str, actor_id: int | None = None) -> dict:
     """Scan a legacy `saved_models/` directory for model files not yet in the DB and
     register them with `is_legacy=True`. Skips ArcGIS Living Atlas models (those are
     served directly from the registry, not via UploadedModel).
@@ -124,6 +127,8 @@ def import_legacy_models(db: Session, saved_models_dir: str) -> dict:
     updated = 0
     skipped = 0
     errors: list[dict] = []
+    from app.db.models.audit_log import AuditLog
+    from app.inference.safe_model import validate_onnx
 
     for model_file in saved_dir.iterdir():
         if model_file.suffix.lower() not in ALLOWED_MODEL_EXTS:
@@ -147,31 +152,49 @@ def import_legacy_models(db: Session, saved_models_dir: str) -> dict:
                 "trained_at": metadata.get("trained_at"),
                 "scaled_features": metadata.get("scaled_features"),
             }
-            digest = hashlib.sha256(model_file.read_bytes()).hexdigest()
+            if model_file.stat().st_size > 128 * 1024 * 1024:
+                raise ValueError("ONNX artifact exceeds the 128 MiB limit")
+            raw_artifact = model_file.read_bytes()
+            validate_onnx(raw_artifact)
+            digest = hashlib.sha256(raw_artifact).hexdigest()
             if metadata.get("artifact_sha256") != digest:
                 raise ValueError("Model export integrity does not match its metadata")
+            # A colocated sidecar is not a trusted signature. Keep that fact
+            # explicit so the digest is never presented as build provenance.
+            metadata["provenance_status"] = "local_sidecar_sha256_only_untrusted"
             file_size_kb = round(model_file.stat().st_size / 1024, 2)
 
             existing = db.query(UploadedModel).filter_by(name=model_name).first()
             if existing is not None:
-                # Runtime model files live outside Git and can be replaced by a
-                # retraining/export job without changing the model name. Keep
-                # the DB registry in lock-step with the sidecar metadata while
-                # preserving administrator-controlled active/default flags.
-                if existing.artifact_sha256 and existing.artifact_sha256 != digest:
+                effective_importer = actor_id if actor_id is not None else existing.imported_by
+                old_context = (existing.artifact_sha256, existing.model_type, existing.algorithm,
+                               existing.version, existing.feature_names, existing.metrics, existing.metadata_json,
+                               existing.imported_by)
+                new_algorithm = metadata.get("algorithm") or existing.algorithm
+                new_version = metadata.get("version") or existing.version
+                new_features = metadata.get("feature_names", existing.feature_names or [])
+                new_context = (digest, model_type, new_algorithm, new_version, new_features, metrics, metadata,
+                               effective_importer)
+                if old_context != new_context:
                     existing.is_active, existing.is_default = False, False
                     existing.lifecycle_state = "experimental"
                     existing.approved_by = existing.approved_at = existing.approval_digest = None
                 existing.artifact_sha256 = digest
                 existing.display_name = existing.display_name or model_name
-                existing.algorithm = metadata.get("algorithm") or existing.algorithm
+                existing.model_type = model_type
+                existing.algorithm = new_algorithm
                 existing.filename = model_file.name
                 existing.filepath = str(model_file.resolve())
                 existing.file_size_kb = file_size_kb
-                existing.version = metadata.get("version") or existing.version
+                existing.version = new_version
                 existing.metrics = metrics
-                existing.feature_names = metadata.get("feature_names", existing.feature_names or [])
-                existing.metadata_json = metadata or existing.metadata_json
+                existing.feature_names = new_features
+                existing.metadata_json = metadata
+                existing.is_legacy = True
+                existing.imported_by = effective_importer
+                db.add(AuditLog(admin_user_id=actor_id, action="model.import", resource_type="uploaded_model",
+                    resource_id=str(existing.id), detail={"artifact_sha256": digest,
+                    "lifecycle_state": existing.lifecycle_state, "provenance_status": metadata["provenance_status"]}))
                 updated += 1
                 continue
 
@@ -195,8 +218,15 @@ def import_legacy_models(db: Session, saved_models_dir: str) -> dict:
                     metadata_json=metadata or None,
                     artifact_sha256=digest,
                     uploaded_by=None,
+                    imported_by=actor_id,
                 )
             )
+            db.flush()
+            imported_row = db.query(UploadedModel).filter_by(name=model_name).first()
+            db.add(AuditLog(admin_user_id=actor_id, action="model.import", resource_type="uploaded_model",
+                resource_id=str(imported_row.id) if imported_row else None,
+                detail={"artifact_sha256": digest, "lifecycle_state": "experimental",
+                        "provenance_status": metadata["provenance_status"]}))
             imported += 1
         except Exception as e:  # noqa: BLE001 - collect per-file errors, keep importing the rest
             errors.append({"file": str(model_file), "error": str(e)})

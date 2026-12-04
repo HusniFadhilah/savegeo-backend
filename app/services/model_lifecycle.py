@@ -54,6 +54,15 @@ def approval_digest(model: UploadedModel, evaluation: UploadedModelEvaluation) -
     payload = {
         "model_id": model.id,
         "artifact_sha256": model.artifact_sha256,
+        "model_context": {
+            "name": model.name,
+            "model_type": model.model_type,
+            "algorithm": model.algorithm,
+            "version": model.version,
+            "feature_names": model.feature_names,
+            "metrics": model.metrics,
+            "metadata_json": model.metadata_json,
+        },
         "evaluation_id": evaluation.id,
         "dataset_sha256": evaluation.dataset_sha256,
         "manifest": evaluation.manifest,
@@ -99,6 +108,7 @@ def has_current_approval(db: Session, model: UploadedModel, evaluation: Uploaded
         and review_record.reviewer_id == model.approved_by
         and model.approved_by is not None
         and model.approved_by != model.uploaded_by
+        and model.approved_by != model.imported_by
         and model.approval_digest == approval_digest(model, evaluation)
     )
 
@@ -127,8 +137,8 @@ def review(db: Session, model: UploadedModel, actor_id: int, decision: str, reas
     if locked.lifecycle_state != "review_pending":
         raise HTTPException(409, "Model is not awaiting review")
     evaluation = latest_evaluation(db, locked)
-    if actor_id in {locked.uploaded_by, evaluation.evaluated_by}:
-        raise HTTPException(409, detail={"code": "separation_of_duties", "message": "Reviewer must be different from uploader and evaluator"})
+    if actor_id in {locked.uploaded_by, locked.imported_by, evaluation.evaluated_by}:
+        raise HTTPException(409, detail={"code": "separation_of_duties", "message": "Reviewer must be different from uploader, importer and evaluator"})
     if decision not in {"approved", "rejected"} or len(reason.strip()) < 10:
         raise HTTPException(422, "Choose approve/reject and provide a review note of at least 10 characters")
 
@@ -156,27 +166,43 @@ def _lock_model_type(db: Session, model_type: str, scope: str | None = None) -> 
         db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": key})
 
 
+def _activation_scope(model: UploadedModel) -> str:
+    metadata = model.metadata_json or {}
+    artifact_format = metadata.get("format")
+    if artifact_format == "gee_config_release":
+        return f"gee_config_release:{metadata.get('model_key') or model.name}"
+    if artifact_format == "gee_saved_ensemble":
+        parts = (metadata.get("target_dataset"), metadata.get("target_pool"),
+                 metadata.get("reference_year"), metadata.get("region"))
+        scope = ":".join(str(part) for part in parts if part not in (None, ""))
+        return f"gee_saved_ensemble:{scope or model.name}"
+    # Individually named ONNX models may serve different targets concurrently;
+    # the separate default pointer chooses the model for generic inference.
+    return f"{artifact_format or 'unknown'}:{model.name}"
+
+
 def activate(db: Session, model: UploadedModel, actor_id: int) -> UploadedModel:
-    model_metadata = model.metadata_json or {}
-    scope = str(model_metadata.get("model_key")) if model_metadata.get("format") == "gee_config_release" else None
-    _lock_model_type(db, model.model_type, scope)
+    # Lock all activations of this model type. The scope comes from the locked
+    # database row below, so a concurrent registry edit cannot make the advisory
+    # lock key stale and admit two models into the same target scope.
+    _lock_model_type(db, model.model_type)
     locked = db.execute(select(UploadedModel).where(UploadedModel.id == model.id).with_for_update()
                         .execution_options(populate_existing=True)).scalar_one_or_none()
     if locked is None:
         raise HTTPException(404, "Model not found")
-    if locked.lifecycle_state != "approved" or locked.approved_by is None or locked.approved_by == locked.uploaded_by:
+    scope = _activation_scope(locked)
+    if (locked.lifecycle_state != "approved" or locked.approved_by is None
+            or locked.approved_by in {locked.uploaded_by, locked.imported_by}):
         raise HTTPException(409, "Independent approval of the current model version is required")
     evaluation = latest_evaluation(db, locked)
     if not has_current_approval(db, locked, evaluation):
         raise HTTPException(409, "Review evidence no longer matches this model version")
-    if actor_id == locked.uploaded_by:
-        raise HTTPException(409, detail={"code": "separation_of_duties", "message": "Uploader cannot activate their own model"})
+    if actor_id in {locked.uploaded_by, locked.imported_by, locked.approved_by}:
+        raise HTTPException(409, detail={"code": "separation_of_duties", "message": "Uploader, importer or reviewer cannot activate this model"})
 
     siblings = db.execute(select(UploadedModel).where(UploadedModel.model_type == locked.model_type).with_for_update()).scalars().all()
     for sibling in siblings:
-        sibling_metadata = sibling.metadata_json or {}
-        sibling_scope = str(sibling_metadata.get("model_key")) if sibling_metadata.get("format") == "gee_config_release" else None
-        if sibling.id != locked.id and sibling.lifecycle_state == "active" and sibling_scope == scope:
+        if sibling.id != locked.id and sibling.lifecycle_state == "active" and _activation_scope(sibling) == scope:
             sibling.lifecycle_state, sibling.is_active, sibling.is_default = "approved", False, False
     locked.lifecycle_state, locked.is_active = "active", True
     locked.is_default = False
@@ -198,6 +224,8 @@ def set_default(db: Session, model: UploadedModel, actor_id: int) -> UploadedMod
         raise HTTPException(409, "Only an approved active model can become the default")
     if (locked.metadata_json or {}).get("format") != "onnx":
         raise HTTPException(409, "Only general ONNX models can be selected as the registry default; pool-specific Earth Engine models are selected by their pool adapter.")
+    if actor_id in {locked.uploaded_by, locked.imported_by, locked.approved_by}:
+        raise HTTPException(409, detail={"code": "separation_of_duties", "message": "Uploader, importer or reviewer cannot set the model default"})
     evaluation = latest_evaluation(db, locked)
     if not has_current_approval(db, locked, evaluation):
         raise HTTPException(409, "Review evidence no longer matches this model version")

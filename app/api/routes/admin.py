@@ -1030,6 +1030,8 @@ async def admin_model_evaluate(
     exact_path = artifact_path(model)
     from app.inference.safe_model import validate_onnx
     try:
+        if admin.id in {model.uploaded_by, model.imported_by}:
+            raise HTTPException(409, detail={"code": "separation_of_duties", "message": "Uploader or importer cannot evaluate their own model"})
         await run_in_threadpool(validate_onnx, exact_path.read_bytes())
         dataset_sha, metrics_out, manifest = await run_in_threadpool(
             _compute_uploaded_model_evaluation, raw, exact_path, feature_names, target_column,
@@ -1181,7 +1183,7 @@ def admin_model_set_default(model_id: int, admin: AdminUser = Depends(require_pe
 def admin_import_legacy_models(admin: AdminUser = Depends(require_permission("model.write")), db: Session = Depends(get_db)):
     _ensure_model_execution_permission(admin)
     settings = get_settings()
-    result = import_legacy_models(db, str(settings.model_path))
+    result = import_legacy_models(db, str(settings.model_path), actor_id=admin.id)
     return {"message": "Legacy import complete", **result}
 
 

@@ -9,6 +9,7 @@ from scripts.evaluate_c13_field_validation import (
     error_metrics,
     failure_qualification,
     fit_bias_offset,
+    leave_one_plot_out_bias_offset,
     load_bu_dessy,
     load_dahana,
     _predict_plot_means,
@@ -52,6 +53,25 @@ def test_bias_offset_uses_only_plots_with_model_predictions():
         fit_bias_offset(calibration[:2])
 
 
+def test_lopo_offset_uses_only_the_other_plots_for_each_fold():
+    plots = [
+        {"plot_id": "a", "observed_mg_c_ha": 12.0, "prediction_mg_c_ha": 10.0},
+        {"plot_id": "b", "observed_mg_c_ha": 23.0, "prediction_mg_c_ha": 20.0},
+        {"plot_id": "c", "observed_mg_c_ha": 32.0, "prediction_mg_c_ha": 30.0},
+        {"plot_id": "d", "observed_mg_c_ha": 41.0, "prediction_mg_c_ha": 40.0},
+    ]
+
+    result = leave_one_plot_out_bias_offset(plots)
+
+    assert result["status"] == "computed"
+    assert result["n_plots"] == 4
+    assert result["validation_method"] == "leave_one_plot_out_within_dahana_calibration_site"
+    assert result["plot_results"][0]["plot_id"] == "a"
+    assert result["plot_results"][0]["training_offset_mg_c_ha"] == pytest.approx(2.0)
+    assert result["baseline_metrics"]["n_plots"] == 4
+    assert result["rmse_improvement_mg_c_ha"] > 0
+
+
 def test_single_independent_plot_metrics_are_labeled_preliminary():
     result = error_metrics([111.75], [120.0])
 
@@ -72,6 +92,7 @@ def test_c13_unavailable_provider_is_not_mislabeled_as_missing_model():
 
 def test_field_predictions_are_requested_per_plot_not_one_large_bounding_box(monkeypatch):
     calls = []
+    sampling_crs = []
 
     class Geometry:
         @staticmethod
@@ -92,8 +113,9 @@ def test_field_predictions_are_requested_per_plot_not_one_large_bounding_box(mon
             return "count"
 
     class FakeImage:
-        def reduceRegions(self, *, collection, **_kwargs):
+        def reduceRegions(self, *, collection, crs, **_kwargs):
             assert len(collection.features) == 1
+            sampling_crs.append(crs)
             feature = collection.features[0]
             self.plot_id = feature[1]["plot_id"]
             return self
@@ -132,6 +154,7 @@ def test_field_predictions_are_requested_per_plot_not_one_large_bounding_box(mon
 
     assert len(calls) == 2
     assert calls[0] != calls[1]
+    assert sampling_crs == ["EPSG:32749", "EPSG:32751"]
     assert predictions == {"near": 25.5, "far": 25.5}
     assert image_count == 3
     assert pixel_counts == {"near": 1, "far": 1}

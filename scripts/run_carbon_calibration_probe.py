@@ -165,7 +165,7 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     _init_ee()
     settings = get_settings()
-    model_path = settings.model_path / "gedi_l4a_monthly_s2_dem_hgb_2023.pkl"
+    model_path = settings.model_path / "gedi_l4a_monthly_s2_dem_hgb_2023.onnx"
     if not model_path.exists():
         raise FileNotFoundError(model_path)
     model_name = "gedi_l4a_monthly_s2_dem_hgb_2023"

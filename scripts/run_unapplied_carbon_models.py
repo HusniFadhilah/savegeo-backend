@@ -119,7 +119,7 @@ def main() -> None:
     }
 
     for model_name in MODEL_NAMES:
-        model_path = settings.model_path / f"{model_name}.pkl"
+        model_path = settings.model_path / f"{model_name}.onnx"
         engine = CarbonInferenceEngine(model_name=model_name, model_path=str(model_path))
         model_result = {
             "model_name": model_name,

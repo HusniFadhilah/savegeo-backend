@@ -575,9 +575,9 @@ def test_onnx_roundtrip_preserves_predictions_and_never_loads_pickle(tmp_path, m
     model.train(X, y, ['a', 'b', 'c'], cv_folds=3)
     original = model.predict(X)
     monkeypatch.setattr(joblib, 'load', lambda *a, **k: pytest.fail('Unsafe pickle loader was invoked'))
-    path = tmp_path / 'model.pkl'
+    path = tmp_path / 'model.onnx'
     model.save(str(path))
-    assert not path.exists() and path.with_suffix('.onnx').exists()
+    assert path.exists()
     loaded = CarbonEstimationModel.load(str(path))
     np.testing.assert_allclose(loaded.predict(X), original, rtol=1e-4, atol=1e-3)
 
@@ -588,6 +588,13 @@ def test_legacy_pickle_is_not_read(tmp_path, monkeypatch):
     path.write_bytes(b'not-a-safe-model')
     monkeypatch.setattr(joblib, 'load', lambda *a, **k: pytest.fail('Unsafe pickle loader was invoked'))
     with pytest.raises(ValueError, match='ONNX'):
+        CarbonEstimationModel.load(str(path))
+
+
+def test_model_loader_rejects_pickle_extension_even_with_sibling_onnx(tmp_path):
+    path = tmp_path / "model.pkl"
+    path.with_suffix(".onnx").write_bytes(b"not consulted")
+    with pytest.raises(ValueError, match="explicit ONNX"):
         CarbonEstimationModel.load(str(path))
 
 

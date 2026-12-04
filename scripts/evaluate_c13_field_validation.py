@@ -94,10 +94,17 @@ def load_bu_dessy(path: Path) -> list[dict[str, Any]]:
         )
 
 
+def local_utm_epsg(longitude: float, latitude: float) -> int:
+    """Return the metric UTM CRS used for plot construction and raster sampling."""
+    if not -80 <= latitude <= 84:
+        raise ValueError("Plot latitude is outside the UTM latitude range")
+    zone = min(60, max(1, int((longitude + 180) // 6) + 1))
+    return (32700 if latitude < 0 else 32600) + zone
+
+
 def square_plot_bounds(longitude: float, latitude: float, area_m2: float) -> dict[str, float]:
     """Build the confirmed square-area proxy in local UTM coordinates."""
-    zone = min(60, max(1, int((longitude + 180) // 6) + 1))
-    epsg = (32700 if latitude < 0 else 32600) + zone
+    epsg = local_utm_epsg(longitude, latitude)
     forward = Transformer.from_crs("EPSG:4326", f"EPSG:{epsg}", always_xy=True)
     reverse = Transformer.from_crs(f"EPSG:{epsg}", "EPSG:4326", always_xy=True)
     x, y = forward.transform(longitude, latitude)
@@ -114,6 +121,54 @@ def fit_bias_offset(calibration: list[dict[str, Any]]) -> float:
         raise ValueError("At least three valid Dahana plot predictions are required for calibration")
     residuals = [float(row["observed_mg_c_ha"]) - float(row["prediction_mg_c_ha"]) for row in pairs]
     return sum(residuals) / len(residuals)
+
+
+def leave_one_plot_out_bias_offset(calibration: list[dict[str, Any]]) -> dict[str, Any]:
+    """Evaluate the additive correction without fitting it to each held-out plot."""
+    rows = [
+        row for row in calibration
+        if row.get("prediction_mg_c_ha") is not None
+        and math.isfinite(float(row["prediction_mg_c_ha"]))
+        and math.isfinite(float(row["observed_mg_c_ha"]))
+    ]
+    if len(rows) < 4:
+        return {
+            "status": "not_computed",
+            "reason": "LOPO offset evaluation requires at least four predicted calibration plots",
+            "n_plots": len(rows),
+        }
+    observed: list[float] = []
+    predicted: list[float] = []
+    baseline: list[float] = []
+    fold_rows: list[dict[str, Any]] = []
+    for index, held_out in enumerate(rows):
+        training = [row for train_index, row in enumerate(rows) if train_index != index]
+        offset = fit_bias_offset(training)
+        raw_prediction = float(held_out["prediction_mg_c_ha"])
+        corrected = max(0.0, raw_prediction + offset)
+        actual = float(held_out["observed_mg_c_ha"])
+        observed.append(actual)
+        predicted.append(corrected)
+        baseline.append(raw_prediction)
+        fold_rows.append({
+            "plot_id": str(held_out["plot_id"]),
+            "observed_mg_c_ha": actual,
+            "baseline_prediction_mg_c_ha": raw_prediction,
+            "prediction_mg_c_ha": corrected,
+            "training_offset_mg_c_ha": offset,
+        })
+    adjusted_metrics = error_metrics(observed, predicted)
+    baseline_metrics = error_metrics(observed, baseline)
+    return {
+        "status": "computed",
+        **adjusted_metrics,
+        "baseline_metrics": baseline_metrics,
+        "rmse_improvement_mg_c_ha": baseline_metrics["rmse_mg_c_ha"] - adjusted_metrics["rmse_mg_c_ha"],
+        "mae_improvement_mg_c_ha": baseline_metrics["mae_mg_c_ha"] - adjusted_metrics["mae_mg_c_ha"],
+        "validation_method": "leave_one_plot_out_within_dahana_calibration_site",
+        "scope_note": "This internal site-level check does not establish transfer to another region or independent model accuracy.",
+        "plot_results": fold_rows,
+    }
 
 
 def error_metrics(observed: list[float], predicted: list[float]) -> dict[str, Any]:
@@ -149,8 +204,7 @@ def _r2(observed: list[float], predicted: list[float]) -> float | None:
 
 def _square_plot_coordinates(longitude: float, latitude: float, area_m2: float) -> list[list[float]]:
     """Return a true metric square transformed from local UTM to lon/lat."""
-    zone = min(60, max(1, int((longitude + 180) // 6) + 1))
-    epsg = (32700 if latitude < 0 else 32600) + zone
+    epsg = local_utm_epsg(longitude, latitude)
     forward = Transformer.from_crs("EPSG:4326", f"EPSG:{epsg}", always_xy=True)
     reverse = Transformer.from_crs(f"EPSG:{epsg}", "EPSG:4326", always_xy=True)
     x, y = forward.transform(longitude, latitude)
@@ -180,9 +234,10 @@ def _predict_plot_means(
         ee.Reducer.count(), sharedInputs=True,
     )
     for plot in plots:
-        coordinates = _square_plot_coordinates(
-            float(plot["longitude"]), float(plot["latitude"]), float(plot["plot_area_m2"]),
-        )
+        longitude, latitude = float(plot["longitude"]), float(plot["latitude"])
+        sampling_crs = f"EPSG:{local_utm_epsg(longitude, latitude)}"
+        coordinates = _square_plot_coordinates(longitude, latitude, float(plot["plot_area_m2"]))
+        plot["sampling_crs"] = sampling_crs
         geometry = ee.Geometry.Polygon([coordinates], proj="EPSG:4326", geodesic=False)
         plot_id = str(plot["plot_id"])
         collection = ee.FeatureCollection([ee.Feature(geometry, {"plot_id": plot_id})])
@@ -199,6 +254,7 @@ def _predict_plot_means(
             collection=collection,
             reducer=reducer,
             scale=MODEL_SCALE_M,
+            crs=sampling_crs,
             tileScale=4,
         ).getInfo()
         image_count = engine.last_s2_image_count
@@ -239,7 +295,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     from app.services.gee_service import _init_from_key_file
 
     settings = get_settings()
-    model_path = Path(settings.model_path).expanduser().resolve() / f"{MODEL_NAME}.pkl"
+    model_path = Path(settings.model_path).expanduser().resolve() / f"{MODEL_NAME}.onnx"
     model = CarbonEstimationModel.load(str(model_path))
     metadata = model.metadata
     if metadata.get("gee_algorithm_type") != "linear_expression":
@@ -263,6 +319,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             )
 
     offset = fit_bias_offset(calibration)
+    dahana_lopo = leave_one_plot_out_bias_offset(calibration)
     validation_plot = validation[0]
     year = int(validation_plot["survey_year"])
     if year > datetime.now(UTC).year:
@@ -271,26 +328,27 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     raw_prediction = predictions.get(str(validation_plot["plot_id"]))
     if raw_prediction is None:
         raise ValueError("Bu Dessy plot has no valid model pixels; C13 metrics cannot be computed")
-    calibrated_prediction = max(0.0, raw_prediction + offset)
+    cross_site_offset_diagnostic = max(0.0, raw_prediction + offset)
     validation_plot.update({
         "prediction_mg_c_ha": raw_prediction,
-        "calibrated_prediction_mg_c_ha": calibrated_prediction,
+        "dahana_offset_counterfactual_mg_c_ha": cross_site_offset_diagnostic,
         "prediction_status": "computed",
         "prediction_year": year,
         "source_images_used": image_count,
         "model_scale_m": MODEL_SCALE_M,
+        "sampling_crs": validation_plot["sampling_crs"],
         "sampled_model_pixels": pixel_counts.get(str(validation_plot["plot_id"])),
     })
     observed = [float(validation_plot["observed_mg_c_ha"])]
     raw = [raw_prediction]
-    calibrated = [calibrated_prediction]
+    counterfactual = [cross_site_offset_diagnostic]
     report = {
         "report_type": "savegeo_c13_preliminary_field_validation",
         "created_at_utc": datetime.now(UTC).isoformat(),
         "status": "computed",
         "model": {
             "name": MODEL_NAME, "version": MODEL_VERSION,
-            "status": "offline_candidate_evaluation_no_activation",
+            "status": "hold_not_eligible_for_activation",
             "provider": "SaveGeo CarbonInferenceEngine linear-expression raster inference",
             "target_pool": metadata.get("target_pool"),
             "training_year": metadata.get("training_year"),
@@ -301,8 +359,15 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             "model_artifact_sha256": metadata.get("artifact_sha256"),
             "model_file_sha256": _sha256(model_path),
             "field_support_note": "A metric square polygon is created from the measured plot area in local UTM coordinates, transformed to WGS84, then the predicted image is reduced with a mean over that exact footprint at the model's 30 m scale. The 20 x 20 m plot is smaller than a 30 m pixel, so this remains a coarse-support preliminary comparison and not a 20 m map validation.",
+            "grid_alignment_note": "Each plot mean is reduced at the declared 30 m scale and that plot's local UTM CRS. Earth Engine therefore resamples the prediction image to an explicit metric analysis grid instead of silently using the first band's native projection.",
             "time_note": "The field files contain survey years but not dates. The 2024 Bu Dessy field year is later than this model's 2023 training year, and the annual Sentinel-2 composite may include imagery acquired after the field visit.",
             "catalog_or_database_changed": False,
+            "activation_eligible": False,
+            "activation_blockers": [
+                "Only one independent field validation plot is available.",
+                "The model training region includes the Bu Dessy coordinate, so this is not spatially independent of model training.",
+                "The 20 x 20 m field plot is smaller than the model's 30 m native analysis scale.",
+            ],
         },
         "calibration": {
             "dataset": "PT Dahana 2026 field inventory",
@@ -311,6 +376,8 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             "n_plots_with_prediction": sum(row.get("prediction_mg_c_ha") is not None for row in calibration),
             "method": "additive mean residual offset; fitted on Dahana plots only",
             "offset_mg_c_ha": offset,
+            "leave_one_plot_out_check": dahana_lopo,
+            "transfer_policy": "Dahana's correction is not applied to Bu Dessy because it is a different site and no cross-site application domain has been approved.",
             "field_basis": "dry above-ground biomass; measured plot area from the approved CSV; standard carbon fraction 0.47",
             "plot_results": calibration,
         },
@@ -322,9 +389,14 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             "observed_mg_c_ha": observed[0],
             "plot_result": validation_plot,
             "raw_model_error": error_metrics(observed, raw),
-            "after_dahana_calibration_error": error_metrics(observed, calibrated),
+            "dahana_offset_counterfactual_only": {
+                **error_metrics(observed, counterfactual),
+                "status": "out_of_domain_diagnostic_only",
+                "eligible_for_model_selection": False,
+                "reason": "The offset was fitted on Dahana plots and is outside that calibration site's domain; the value is shown only to document what the old cross-site adjustment would have done.",
+            },
             "spatial_independence_note": "The field CSV is independent of the Dahana calibration data. However, this model was trained on GEDI reference data within a 1 degree training region that includes the Bu Dessy coordinate; this is not a spatially independent holdout relative to model training.",
-            "interpretation": "One field plot provides an initial error check only. Do not present these values as general model accuracy or as a basis for broad deployment approval.",
+            "interpretation": "The raw prediction substantially underestimates this plot. One plot cannot support retraining or a general accuracy claim. Keep this model inactive until the input/model mismatch is reviewed and several spatially independent plots are evaluated.",
         },
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -387,7 +459,7 @@ def main() -> int:
         "bu_dessy_observed_mg_c_ha": report["validation"]["observed_mg_c_ha"],
         "bu_dessy_prediction_mg_c_ha": report["validation"]["plot_result"]["prediction_mg_c_ha"],
         "raw_error": report["validation"]["raw_model_error"],
-        "calibrated_error": report["validation"]["after_dahana_calibration_error"],
+        "dahana_offset_counterfactual_only": report["validation"]["dahana_offset_counterfactual_only"],
         "output": str(args.output),
     }, ensure_ascii=False, allow_nan=False))
     return 0
