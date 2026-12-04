@@ -66,6 +66,8 @@ def promote(model_id: int, operator_id: int) -> Path:
         if not verify_registered_model_release(model):
             raise ValueError("The trusted release manifest is missing, revoked, or no longer valid")
         evaluation = latest_evaluation(db, model)
+        if operator_id == evaluation.evaluated_by:
+            raise ValueError("Promoter must be independent from the evaluator")
         if not has_current_approval(db, model, evaluation):
             raise ValueError("Current evaluation and independent approval evidence are required")
 
@@ -86,7 +88,7 @@ def promote(model_id: int, operator_id: int) -> Path:
             temporary = release_root / f".{safe_name}_{uuid.uuid4().hex}.partial"
             try:
                 shutil.copyfile(source, temporary)
-                with temporary.open("rb") as stream:
+                with temporary.open("rb+") as stream:
                     os.fsync(stream.fileno())
                 if _sha256(temporary) != model.artifact_sha256:
                     raise ValueError("Promoted artifact failed SHA-256 verification")
