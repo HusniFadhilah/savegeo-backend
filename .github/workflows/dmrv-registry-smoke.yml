@@ -16,17 +16,17 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: read
-    env:
-      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
-      DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
-      DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
-      BACKEND_REMOTE_DIR: ${{ secrets.BACKEND_REMOTE_DIR }}
-      VPN_CONFIG_B64: ${{ secrets.VPN_CONFIG_B64 }}
-      VPN_AUTH_B64: ${{ secrets.VPN_AUTH_B64 }}
-      SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
-      DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
     steps:
       - name: Validate production access
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          BACKEND_REMOTE_DIR: ${{ secrets.BACKEND_REMOTE_DIR }}
+          VPN_CONFIG_B64: ${{ secrets.VPN_CONFIG_B64 }}
+          VPN_AUTH_B64: ${{ secrets.VPN_AUTH_B64 }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+          DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
         run: |
           set -euo pipefail
           missing=()
@@ -52,6 +52,11 @@ jobs:
           sudo apt-get install -y openvpn netcat-openbsd
 
       - name: Connect to production VPN
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
+          VPN_CONFIG_B64: ${{ secrets.VPN_CONFIG_B64 }}
+          VPN_AUTH_B64: ${{ secrets.VPN_AUTH_B64 }}
         run: |
           set -euo pipefail
           printf '%s' "$VPN_CONFIG_B64" | base64 --decode > "$RUNNER_TEMP/client.ovpn"
@@ -68,6 +73,9 @@ jobs:
           exit 1
 
       - name: Configure pinned SSH host verification
+        env:
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+          DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
         run: |
           set -euo pipefail
           install -d -m 0700 "$HOME/.ssh"
@@ -78,6 +86,11 @@ jobs:
           ssh-keygen -y -f "$RUNNER_TEMP/deploy_key" > /dev/null
 
       - name: Fetch one public registry project without writing to SaveGeo
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          BACKEND_REMOTE_DIR: ${{ secrets.BACKEND_REMOTE_DIR }}
         run: |
           set -euo pipefail
           cat > "$RUNNER_TEMP/dmrv-registry-smoke.py" <<'PY'
