@@ -5,7 +5,7 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0073_uploaded_model_import_custody"
+revision: str = "0073_model_import_custody"
 down_revision: str | None = "0072_reference_model_reviews"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
