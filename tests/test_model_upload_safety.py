@@ -37,6 +37,7 @@ def test_model_lookup_accepts_only_files_under_model_root(tmp_path, monkeypatch)
     model.write_bytes(model_bytes)
     monkeypatch.setattr(uploaded_model_repo, "get_settings", lambda: SimpleNamespace(model_path=root))
     monkeypatch.setattr(uploaded_model_repo, "_has_current_review", lambda *_args: True)
+    monkeypatch.setattr(uploaded_model_repo, "verify_registered_model_release", lambda *_args: True)
     query = SimpleNamespace(first=lambda: SimpleNamespace(
         filepath=str(model), filename=model.name, artifact_sha256=hashlib.sha256(model_bytes).hexdigest()
     ))
@@ -53,6 +54,25 @@ def test_unregistered_onnx_cannot_bypass_activation(tmp_path, monkeypatch):
     query.filter_by = lambda **_kwargs: query
     db = SimpleNamespace(query=lambda _model: query)
     assert uploaded_model_repo.get_active_model_path(db, 'carbon', 'unreviewed') is None
+
+
+def test_active_registry_row_without_a_trusted_release_signature_is_not_loaded(tmp_path, monkeypatch):
+    root = tmp_path / "models"
+    root.mkdir()
+    artifact = root / "unsigned.onnx"
+    raw = b"registered but unsigned"
+    artifact.write_bytes(raw)
+    row = SimpleNamespace(
+        filepath=str(artifact), filename=artifact.name,
+        artifact_sha256=hashlib.sha256(raw).hexdigest(),
+        release_signature_verified=False,
+    )
+    query = SimpleNamespace(first=lambda: row)
+    query.filter_by = lambda **_kwargs: query
+    monkeypatch.setattr(uploaded_model_repo, "_has_current_review", lambda *_args: True)
+    monkeypatch.setattr(uploaded_model_repo, "get_settings", lambda: SimpleNamespace(model_path=root))
+    db = SimpleNamespace(query=lambda _model: query)
+    assert uploaded_model_repo.get_active_model_path(db, "carbon", "unsigned") is None
 
 
 def test_registered_model_outside_root_cannot_be_loaded(tmp_path, monkeypatch):

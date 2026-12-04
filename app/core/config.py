@@ -110,6 +110,10 @@ class Settings(BaseSettings):
     # --- Local storage ---
     upload_dir: str = "./var/uploads"
     model_dir: str = "./var/saved_models"
+    model_staging_dir: str = "./var/model-staging"
+    # JSON object mapping release key IDs to base64-encoded raw Ed25519 public keys.
+    # The private signing keys belong to the trusted build/release system only.
+    model_release_public_keys_json: str = "{}"
     # Carbon results include temporary Earth Engine map IDs; keep their cache
     # shorter than the documented few-hour lifetime of those IDs.
     carbon_gee_cache_ttl_seconds: int = 3600
@@ -342,6 +346,18 @@ class Settings(BaseSettings):
     @property
     def model_path(self) -> Path:
         p = Path(self.model_dir)
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    @property
+    def model_staging_path(self) -> Path:
+        p = Path(self.model_staging_dir)
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    @property
+    def granite_prediction_path(self) -> Path:
+        p = self.upload_path / "granite_biomass_predictions"
         p.mkdir(parents=True, exist_ok=True)
         return p
 

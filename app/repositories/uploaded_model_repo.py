@@ -9,6 +9,12 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.db.models.uploaded_model import UploadedModel
+from app.services.model_release_manifest import (
+    ManifestVerificationError,
+    parse_manifest_bytes,
+    verify_registered_model_release,
+    verify_release_manifest,
+)
 
 ALLOWED_MODEL_EXTS = {".onnx"}
 
@@ -97,6 +103,8 @@ def get_active_model_path(db: Session, model_type: str, model_name: str | None =
     if m:
         if not _has_current_review(db, m):
             return None
+        if not verify_registered_model_release(m):
+            return None
         registered_path = Path(m.filepath)
         safe_path = safe_model_file(registered_path)
         if safe_path and _verified_database_artifact(m, Path(safe_path)):
@@ -159,9 +167,44 @@ def import_legacy_models(db: Session, saved_models_dir: str, actor_id: int | Non
             digest = hashlib.sha256(raw_artifact).hexdigest()
             if metadata.get("artifact_sha256") != digest:
                 raise ValueError("Model export integrity does not match its metadata")
-            # A colocated sidecar is not a trusted signature. Keep that fact
-            # explicit so the digest is never presented as build provenance.
-            metadata["provenance_status"] = "local_sidecar_sha256_only_untrusted"
+
+            release_manifest = None
+            release_manifest_digest = None
+            release_key_id = None
+            release_verified = False
+            release_error = None
+            manifest_path = Path(f"{model_file}.manifest.json")
+            if manifest_path.is_file() and not manifest_path.is_symlink():
+                try:
+                    release_manifest = parse_manifest_bytes(manifest_path.read_bytes())
+                    manifest_model = release_manifest.get("model") or {}
+                    verification = verify_release_manifest(
+                        release_manifest,
+                        artifact_sha256=digest,
+                        expected_model={"name": None, "version": metadata.get("version"),
+                            "model_type": None, "algorithm": metadata.get("algorithm"), "format": "onnx",
+                            "feature_names": metadata.get("feature_names")},
+                    )
+                    model_name = manifest_model["name"]
+                    model_type = manifest_model["model_type"]
+                    metadata["algorithm"] = manifest_model["algorithm"]
+                    metadata["version"] = manifest_model["version"]
+                    metadata["feature_names"] = manifest_model["feature_names"]
+                    release_manifest_digest = verification.manifest_sha256
+                    release_key_id = verification.key_id
+                    release_verified = True
+                    metadata["release_target"] = release_manifest["target"]
+                    metadata["release_scope"] = release_manifest["scope"]
+                except (ManifestVerificationError, OSError, ValueError) as exc:
+                    release_error = str(exc)
+
+            # A colocated hash sidecar alone is not a trusted release statement.
+            metadata["provenance_status"] = (
+                "signed_release_manifest_verified" if release_verified
+                else "local_sidecar_sha256_only_untrusted"
+            )
+            if release_error:
+                metadata["release_manifest_error"] = release_error[:300]
             file_size_kb = round(model_file.stat().st_size / 1024, 2)
 
             existing = db.query(UploadedModel).filter_by(name=model_name).first()
@@ -169,12 +212,15 @@ def import_legacy_models(db: Session, saved_models_dir: str, actor_id: int | Non
                 effective_importer = actor_id if actor_id is not None else existing.imported_by
                 old_context = (existing.artifact_sha256, existing.model_type, existing.algorithm,
                                existing.version, existing.feature_names, existing.metrics, existing.metadata_json,
-                               existing.imported_by)
-                new_algorithm = metadata.get("algorithm") or existing.algorithm
-                new_version = metadata.get("version") or existing.version
-                new_features = metadata.get("feature_names", existing.feature_names or [])
+                               existing.imported_by, existing.release_manifest_sha256,
+                               existing.release_signing_key_id, existing.release_signature_verified,
+                               existing.release_manifest)
+                new_algorithm = metadata.get("algorithm") or (release_manifest or {}).get("model", {}).get("algorithm") or existing.algorithm
+                new_version = metadata.get("version") or (release_manifest or {}).get("model", {}).get("version") or existing.version
+                new_features = metadata.get("feature_names", (release_manifest or {}).get("model", {}).get("feature_names", existing.feature_names or []))
                 new_context = (digest, model_type, new_algorithm, new_version, new_features, metrics, metadata,
-                               effective_importer)
+                               effective_importer, release_manifest_digest, release_key_id,
+                               release_verified, release_manifest)
                 if old_context != new_context:
                     existing.is_active, existing.is_default = False, False
                     existing.lifecycle_state = "experimental"
@@ -192,9 +238,15 @@ def import_legacy_models(db: Session, saved_models_dir: str, actor_id: int | Non
                 existing.metadata_json = metadata
                 existing.is_legacy = True
                 existing.imported_by = effective_importer
+                existing.release_manifest_sha256 = release_manifest_digest
+                existing.release_signing_key_id = release_key_id
+                existing.release_signature_verified = release_verified
+                existing.release_manifest = release_manifest
                 db.add(AuditLog(admin_user_id=actor_id, action="model.import", resource_type="uploaded_model",
                     resource_id=str(existing.id), detail={"artifact_sha256": digest,
-                    "lifecycle_state": existing.lifecycle_state, "provenance_status": metadata["provenance_status"]}))
+                    "lifecycle_state": existing.lifecycle_state, "provenance_status": metadata["provenance_status"],
+                    "release_manifest_sha256": release_manifest_digest, "release_key_id": release_key_id,
+                    "release_signature_verified": release_verified, "reason": release_error}))
                 updated += 1
                 continue
 
@@ -217,6 +269,10 @@ def import_legacy_models(db: Session, saved_models_dir: str, actor_id: int | Non
                     feature_names=metadata.get("feature_names", []),
                     metadata_json=metadata or None,
                     artifact_sha256=digest,
+                    release_manifest_sha256=release_manifest_digest,
+                    release_signing_key_id=release_key_id,
+                    release_signature_verified=release_verified,
+                    release_manifest=release_manifest,
                     uploaded_by=None,
                     imported_by=actor_id,
                 )
@@ -226,7 +282,9 @@ def import_legacy_models(db: Session, saved_models_dir: str, actor_id: int | Non
             db.add(AuditLog(admin_user_id=actor_id, action="model.import", resource_type="uploaded_model",
                 resource_id=str(imported_row.id) if imported_row else None,
                 detail={"artifact_sha256": digest, "lifecycle_state": "experimental",
-                        "provenance_status": metadata["provenance_status"]}))
+                        "provenance_status": metadata["provenance_status"],
+                        "release_manifest_sha256": release_manifest_digest, "release_key_id": release_key_id,
+                        "release_signature_verified": release_verified, "reason": release_error}))
             imported += 1
         except Exception as e:  # noqa: BLE001 - collect per-file errors, keep importing the rest
             errors.append({"file": str(model_file), "error": str(e)})

@@ -68,9 +68,9 @@ def granite_biomass_paths(settings: Settings | None = None) -> tuple[Path, Path,
         if not checkpoint.is_file() or not config.is_file():
             return None
     else:
-        # Default assets live in persistent model storage and are downloaded
-        # from IBM's pinned Hugging Face revision on first inference.
-        asset_dir = Path(settings.model_dir).expanduser().resolve() / MODEL_NAME
+        # Optional non-registry Granite assets use writable cache storage; the
+        # signed uploaded-model release directory stays read-only at runtime.
+        asset_dir = settings.model_staging_path / "granite_biomass" / MODEL_NAME
         checkpoint = asset_dir / "biomass_model.ckpt"
         config = asset_dir / "config.yaml"
         checksum = OFFICIAL_CHECKPOINT_SHA256

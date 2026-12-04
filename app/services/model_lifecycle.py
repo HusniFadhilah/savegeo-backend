@@ -19,10 +19,14 @@ from app.core.config import get_settings
 from app.db.models.audit_log import AuditLog
 from app.db.models.uploaded_model import UploadedModel, UploadedModelEvaluation, UploadedModelReview
 from app.services import model_evaluation_storage
+from app.services.model_release_manifest import verify_registered_model_release
 
 
 def artifact_path(model: UploadedModel) -> Path:
-    root = get_settings().model_path.resolve()
+    settings = get_settings()
+    root = settings.model_path.resolve()
+    staging_path = getattr(settings, "model_staging_path", settings.model_path)
+    staging_root = staging_path.resolve()
     path = Path(model.filepath)
     if path.is_symlink():
         raise HTTPException(409, "Model artifact is not available for evaluation")
@@ -42,7 +46,7 @@ def artifact_path(model: UploadedModel) -> Path:
         and resolved.suffix.lower() == ".json"
         and bool(metadata.get("model_key"))
     )
-    if not resolved.is_relative_to(root) or not resolved.is_file() or not supported:
+    if not (resolved.is_relative_to(root) or resolved.is_relative_to(staging_root)) or not resolved.is_file() or not supported:
         raise HTTPException(409, "Model artifact is not available for evaluation")
     digest = hashlib.sha256(resolved.read_bytes()).hexdigest()
     if not model.artifact_sha256 or digest != model.artifact_sha256:
@@ -54,6 +58,9 @@ def approval_digest(model: UploadedModel, evaluation: UploadedModelEvaluation) -
     payload = {
         "model_id": model.id,
         "artifact_sha256": model.artifact_sha256,
+        "release_manifest_sha256": getattr(model, "release_manifest_sha256", None),
+        "release_signing_key_id": getattr(model, "release_signing_key_id", None),
+        "release_signature_verified": getattr(model, "release_signature_verified", False),
         "model_context": {
             "name": model.name,
             "model_type": model.model_type,
@@ -105,6 +112,7 @@ def has_current_approval(db: Session, model: UploadedModel, evaluation: Uploaded
     ).scalar_one_or_none()
     return bool(
         review_record
+        and verify_registered_model_release(model)
         and review_record.reviewer_id == model.approved_by
         and model.approved_by is not None
         and model.approved_by != model.uploaded_by
@@ -120,6 +128,8 @@ def request_review(db: Session, model: UploadedModel, actor_id: int) -> None:
         raise HTTPException(404, "Model not found")
     if locked.lifecycle_state != "evaluated":
         raise HTTPException(409, "Only an evaluated model can be submitted for review")
+    if not verify_registered_model_release(locked):
+        raise HTTPException(409, "A trusted, currently valid signed release manifest is required before review")
     latest_evaluation(db, locked)
     locked.lifecycle_state = "review_pending"
     db.add(AuditLog(admin_user_id=actor_id, action="model.review.request", resource_type="uploaded_model",
@@ -137,6 +147,8 @@ def review(db: Session, model: UploadedModel, actor_id: int, decision: str, reas
     if locked.lifecycle_state != "review_pending":
         raise HTTPException(409, "Model is not awaiting review")
     evaluation = latest_evaluation(db, locked)
+    if decision == "approved" and not verify_registered_model_release(locked):
+        raise HTTPException(409, "A trusted, currently valid signed release manifest is required for approval")
     if actor_id in {locked.uploaded_by, locked.imported_by, evaluation.evaluated_by}:
         raise HTTPException(409, detail={"code": "separation_of_duties", "message": "Reviewer must be different from uploader, importer and evaluator"})
     if decision not in {"approved", "rejected"} or len(reason.strip()) < 10:
@@ -195,6 +207,12 @@ def activate(db: Session, model: UploadedModel, actor_id: int) -> UploadedModel:
             or locked.approved_by in {locked.uploaded_by, locked.imported_by}):
         raise HTTPException(409, "Independent approval of the current model version is required")
     evaluation = latest_evaluation(db, locked)
+    verified_path = artifact_path(locked).resolve()
+    release_root = get_settings().model_path.resolve()
+    if not verified_path.is_relative_to(release_root):
+        raise HTTPException(409, "Approved artifacts must be promoted to the read-only model release directory before activation")
+    if not verify_registered_model_release(locked):
+        raise HTTPException(409, "Trusted signed release manifest verification failed")
     if not has_current_approval(db, locked, evaluation):
         raise HTTPException(409, "Review evidence no longer matches this model version")
     if actor_id in {locked.uploaded_by, locked.imported_by, locked.approved_by}:

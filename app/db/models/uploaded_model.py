@@ -39,6 +39,10 @@ class UploadedModel(Base):
     description: Mapped[str | None] = mapped_column(Text)
     version: Mapped[str | None] = mapped_column(String(50))
     artifact_sha256: Mapped[str | None] = mapped_column(String(64))
+    release_manifest_sha256: Mapped[str | None] = mapped_column(String(64))
+    release_signing_key_id: Mapped[str | None] = mapped_column(String(128))
+    release_signature_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    release_manifest: Mapped[dict | None] = mapped_column(JSONB)
     metrics: Mapped[dict | None] = mapped_column(JSONB)
     feature_names: Mapped[list | None] = mapped_column(JSONB)
     # Native JSONB (legacy stored this double-encoded as a Text column) — nothing outside
@@ -75,9 +79,13 @@ class UploadedModel(Base):
             "approved_at": self.approved_at.isoformat() if self.approved_at else None,
             "description": self.description,
             "version": self.version,
+            "artifact_sha256": self.artifact_sha256,
             "metrics": self.metrics,
             "feature_names": self.feature_names,
             "metadata_json": self.metadata_json,
+            "release_manifest_sha256": self.release_manifest_sha256,
+            "release_signing_key_id": self.release_signing_key_id,
+            "release_signature_verified": self.release_signature_verified,
             "uploaded_at": self.uploaded_at.isoformat() if self.uploaded_at else None,
             "updated_at": self.updated_at.isoformat() if self.updated_at else None,
         }
@@ -86,6 +94,16 @@ class UploadedModel(Base):
         data = self._base_dict()
         data["uploaded_by"] = self.uploader.username if self.uploader else None
         data["imported_by"] = self.importer.username if self.importer else None
+        try:
+            from pathlib import Path
+
+            from app.core.config import get_settings
+
+            release_root = get_settings().model_path.resolve()
+            model_path = Path(self.filepath)
+            data["release_promoted"] = not model_path.is_symlink() and model_path.resolve().is_relative_to(release_root)
+        except (OSError, RuntimeError, ValueError):
+            data["release_promoted"] = False
         if include_path:
             data["filepath"] = self.filepath
         return data
@@ -97,6 +115,10 @@ class UploadedModel(Base):
         data.pop("file_size_kb", None)
         data.pop("approved_by", None)
         data.pop("approved_at", None)
+        data.pop("artifact_sha256", None)
+        data.pop("release_manifest_sha256", None)
+        data.pop("release_signing_key_id", None)
+        data.pop("release_signature_verified", None)
         public_keys = {
             "algorithm", "version", "created_at", "trained_at", "n_samples",
             "n_features", "feature_names", "train_metrics", "cv_metrics", "cv_method",

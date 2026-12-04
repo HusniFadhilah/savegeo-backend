@@ -898,6 +898,7 @@ def admin_models_list(
 @router.post("/models/upload", status_code=201)
 async def upload_model(
     file: UploadFile = File(...),
+    release_manifest_file: UploadFile | None = File(None),
     name: str = Form(...),
     display_name: str = Form(...),
     model_type: str = Form(...),
@@ -934,7 +935,7 @@ async def upload_model(
 
     settings = get_settings()
     ts = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
-    dest = settings.model_path / f"{_safe_model_stem(name)}_{ts}{ext}"
+    dest = settings.model_staging_path / f"{_safe_model_stem(name)}_{ts}{ext}"
 
     def _parse_json(s: str | None, default):
         if not s:
@@ -948,10 +949,43 @@ async def upload_model(
     if not isinstance(names, list) or len(names) > 512 or not all(isinstance(n, str) and 0 < len(n) <= 100 for n in names):
         raise HTTPException(status_code=400, detail="Invalid model feature names")
     import hashlib
-    model_algorithm = algorithm or "linear"
+    model_algorithm = algorithm
+    model_version = version
+    artifact_sha = hashlib.sha256(raw).hexdigest()
+    release_manifest = None
+    release_manifest_digest = None
+    release_key_id = None
+    release_signature_verified = False
+    if release_manifest_file is not None:
+        from app.services.model_release_manifest import parse_manifest_bytes, verify_release_manifest
+        manifest_raw = await release_manifest_file.read(256 * 1024 + 1)
+        try:
+            release_manifest = parse_manifest_bytes(manifest_raw)
+            manifest_model = release_manifest.get("model") or {}
+            model_algorithm = algorithm or manifest_model.get("algorithm")
+            model_version = model_version or manifest_model.get("version")
+            verification = verify_release_manifest(
+                release_manifest,
+                artifact_sha256=artifact_sha,
+                expected_model={"name": name, "version": model_version,
+                    "model_type": model_type, "algorithm": model_algorithm, "format": "onnx",
+                    "feature_names": names},
+                settings=settings,
+            )
+        except ValueError as exc:
+            raise HTTPException(400, detail=f"Invalid signed model release manifest: {exc}") from exc
+        release_manifest_digest = verification.manifest_sha256
+        release_key_id = verification.key_id
+        release_signature_verified = True
+    else:
+        model_algorithm = model_algorithm or "linear"
     model_metadata = {"algorithm": model_algorithm, "feature_names": names,
-                      "format": "onnx", "artifact_sha256": hashlib.sha256(raw).hexdigest(),
-                      "provenance_status": "artifact_uploaded_by_admin_unverified"}
+                      "format": "onnx", "artifact_sha256": artifact_sha,
+                      "provenance_status": "signed_release_manifest_verified" if release_signature_verified
+                      else "artifact_uploaded_by_admin_unverified"}
+    if release_manifest is not None:
+        model_metadata["release_target"] = release_manifest["target"]
+        model_metadata["release_scope"] = release_manifest["scope"]
     if set_default:
         raise HTTPException(status_code=400, detail="Review and activate the uploaded model before setting a default")
     await run_in_threadpool(dest.write_bytes, raw)
@@ -970,17 +1004,26 @@ async def upload_model(
         lifecycle_state="experimental",
         is_legacy=False,
         description=description,
-        version=version,
+        version=model_version,
         metrics=None,
         feature_names=_parse_json(feature_names, []),
         metadata_json=model_metadata,
         artifact_sha256=model_metadata["artifact_sha256"],
+        release_manifest_sha256=release_manifest_digest,
+        release_signing_key_id=release_key_id,
+        release_signature_verified=release_signature_verified,
+        release_manifest=release_manifest,
         uploaded_by=admin.id,
     )
     db.add(model)
     db.commit()
     db.refresh(model)
-    audit_service.log_audit(db, admin.id, "model.create", "uploaded_model", model.id, detail={"name": name, "model_type": model_type})
+    audit_service.log_audit(db, admin.id, "model.create", "uploaded_model", model.id, detail={
+        "name": name, "model_type": model_type, "artifact_sha256": model.artifact_sha256,
+        "release_manifest_sha256": release_manifest_digest, "release_key_id": release_key_id,
+        "release_signature_verified": release_signature_verified,
+        "storage_area": "model_staging",
+    })
     return {"message": "Model uploaded", "model": model.to_dict(include_path=True)}
 
 

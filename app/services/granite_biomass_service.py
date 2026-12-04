@@ -509,11 +509,7 @@ def granite_prediction_path(prediction_id: str) -> Path:
 
     if not GRANITE_PREDICTION_ID_RE.fullmatch(prediction_id):
         raise FileNotFoundError("Invalid Granite prediction id")
-    path = (
-        Path(get_settings().model_dir).expanduser().resolve()
-        / "granite_biomass_predictions"
-        / f"{prediction_id}.tif"
-    )
+    path = get_settings().granite_prediction_path / f"{prediction_id}.tif"
     if not path.is_file():
         raise FileNotFoundError("Granite prediction raster not found")
     return path
@@ -525,7 +521,7 @@ def granite_prediction_sources(prediction_id: str) -> list[tuple[Path, tuple[flo
 
     if not GRANITE_PREDICTION_ID_RE.fullmatch(prediction_id):
         raise FileNotFoundError("Invalid Granite prediction id")
-    root = Path(get_settings().model_dir).expanduser().resolve() / "granite_biomass_predictions"
+    root = get_settings().granite_prediction_path
     single = root / f"{prediction_id}.tif"
     if single.is_file():
         return [(single, None)]
@@ -586,7 +582,7 @@ def _persist_carbon_raster(
 
     from app.core.config import get_settings
 
-    output_dir = Path(get_settings().model_dir).expanduser().resolve() / "granite_biomass_predictions"
+    output_dir = get_settings().granite_prediction_path
     output_dir.mkdir(parents=True, exist_ok=True)
     output_path = output_path or output_dir / f"{uuid.uuid4().hex}.tif"
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -804,7 +800,7 @@ def _granite_batch_result(
     from app.core.config import get_settings
 
     prediction_id = str(state["prediction_id"])
-    prediction_root = Path(get_settings().model_dir).expanduser().resolve() / "granite_biomass_predictions"
+    prediction_root = get_settings().granite_prediction_path
     chunk_root = prediction_root / prediction_id
     sources = []
     for index in range(int(state["chunks_total"])):
@@ -1002,7 +998,7 @@ def _analyze_granite_large_aoi(
 
     from app.core.config import get_settings
 
-    prediction_root = Path(get_settings().model_dir).expanduser().resolve() / "granite_biomass_predictions"
+    prediction_root = get_settings().granite_prediction_path
     prediction_id = str(state["prediction_id"])
     chunk_raster_root = prediction_root / prediction_id
     chunk_raster_root.mkdir(parents=True, exist_ok=True)
