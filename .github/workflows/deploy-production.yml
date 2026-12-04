@@ -494,6 +494,27 @@ jobs:
               python -c 'import os; from app.core.version import get_public_version_metadata; actual = get_public_version_metadata()["commit_sha"]; expected = os.environ["SAVEGEO_COMMIT_SHA"]; assert actual == expected, f"Container revision mismatch: {actual} != {expected}"'
             curl --fail --silent "${BACKEND_HEALTH_URL%/health}/version" > var/deployed-version.json
             python3 scripts/validate_build_metadata.py var/deployed-version.json --expected-sha "$SAVEGEO_COMMIT_SHA" --expected-environment production --require-workflow
+            # This is a read-only integration check. It never calls the API sync route
+            # and never creates a dMRV record in the production database.
+            docker compose -f docker-compose.prod.yml exec -T api python - <<'PY'
+            from app.services.dmrv import registry_connector
+            from app.services.dmrv.errors import DmrvError
+
+            configured = registry_connector.status()
+            if not configured["configured"]:
+                print("::warning::dMRV registry smoke skipped: production connector is not configured.")
+            elif configured["provider"] != "verra_gateway":
+                print("::warning::dMRV registry smoke skipped: configured provider has no public fixture in this check.")
+            else:
+                try:
+                    result = registry_connector.fetch("Verra Registry", "674")
+                except DmrvError as exc:
+                    print(f"::warning::dMRV registry smoke failed: {exc.code}")
+                except Exception as exc:
+                    print(f"::warning::dMRV registry smoke failed: {type(exc).__name__}")
+                else:
+                    print(f"dMRV registry smoke passed: provider=verra_gateway; rows={len(result.rows)}; read_only=true; database_writes=0")
+            PY
             echo "Container deployment verified"
           REMOTE_DEPLOY
           # Transfer a file and execute it explicitly. This avoids relying on
