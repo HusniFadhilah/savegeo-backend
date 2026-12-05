@@ -15,6 +15,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response, StreamingResponse
 from sqlalchemy.orm import Session
 
+from app.core.offload import offload_json
 from app.core import observability
 from app.api.deps import require_ee
 from app.core.security import AppViewer, get_current_admin_panel, get_current_app_viewer
@@ -411,6 +412,7 @@ def direct_carbon_reference_layer(
 
 
 @router.post("/analyze/carbon", dependencies=[Depends(get_current_app_viewer)])
+@offload_json
 async def analyze_carbon(request: Request, db: Session = Depends(get_db), viewer: AppViewer = Depends(get_current_app_viewer)):
     data = await read_typed_json_object(request, CarbonAnalysisRequest)
     from app.api.routes.analysis_jobs import job_owner_key
@@ -462,6 +464,7 @@ async def analyze_carbon(request: Request, db: Session = Depends(get_db), viewer
 
 
 @router.post("/analyze/carbon-local", dependencies=[Depends(get_current_app_viewer)])
+@offload_json
 async def analyze_carbon_local(
     request: Request, db: Session = Depends(get_db), viewer: AppViewer = Depends(get_current_app_viewer)
 ):
@@ -499,6 +502,7 @@ async def analyze_carbon_local(
 
 
 @router.post("/analyze/carbon-delta", dependencies=[Depends(get_current_app_viewer), Depends(require_ee)])
+@offload_json
 async def analyze_carbon_delta(request: Request, db: Session = Depends(get_db)):
     data = await read_typed_json_object(request, CarbonAnalysisRequest)
     if "aoi" not in data:

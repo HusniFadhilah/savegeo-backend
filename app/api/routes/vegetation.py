@@ -14,6 +14,7 @@ import ee
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
+from app.core.offload import offload_json
 from app.api.deps import require_ee
 from app.core.security import get_current_app_viewer
 from app.core.bounded_json import read_typed_json_object
@@ -53,6 +54,7 @@ def vegetation_cloud_mask_techniques():
 
 
 @router.post("/analyze/vegetation", dependencies=[Depends(get_current_app_viewer), Depends(require_ee)])
+@offload_json
 async def analyze_vegetation(request: Request, db: Session = Depends(get_db)):
     data = await read_typed_json_object(request, AnalysisPayload)
     try:
@@ -73,6 +75,7 @@ async def analyze_vegetation(request: Request, db: Session = Depends(get_db)):
 
 
 @router.post("/analyze/vegetation/compare", dependencies=[Depends(get_current_app_viewer), Depends(require_ee)])
+@offload_json
 async def analyze_vegetation_compare(request: Request, db: Session = Depends(get_db)):
     data = await read_typed_json_object(request, AnalysisPayload)
     try:
@@ -93,6 +96,7 @@ async def analyze_vegetation_compare(request: Request, db: Session = Depends(get
 
 
 @router.post("/analyze/vegetation/change-hotspots", dependencies=[Depends(get_current_app_viewer), Depends(require_ee)])
+@offload_json
 async def analyze_vegetation_change_hotspots(request: Request, db: Session = Depends(get_db)):
     """Ranked, vectorized vegetation-index change polygons (P0 hotspot detection,
     SaveGeo Assistant's `find_hotspots(metric="vegetation_change")`) - see

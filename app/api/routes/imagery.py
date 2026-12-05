@@ -18,6 +18,7 @@ from starlette.datastructures import UploadFile as StarletteUploadFile
 from fastapi.responses import RedirectResponse, StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
+from app.core.offload import offload_json
 from app.api.deps import require_ee
 from app.core.security import get_current_app_viewer
 from app.core.bounded_json import read_typed_json_object, validate_typed_json_object
@@ -144,6 +145,7 @@ def imagery_advanced_capabilities(viewer=Depends(get_current_app_viewer)):
 
 
 @router.post("/imagery/advanced/spectral-profile", dependencies=[Depends(get_current_app_viewer)])
+@offload_json
 async def imagery_spectral_profile(request: Request):
     try:
         return await run_in_threadpool(advanced_imagery_service.spectral_profile, await read_typed_json_object(request, ImageryAnalysisRequest))
@@ -168,6 +170,7 @@ async def imagery_insar_validate(request: Request):
 
 
 @router.post("/imagery/raster-toolbox", dependencies=[Depends(get_current_app_viewer)])
+@offload_json
 async def imagery_raster_toolbox(request: Request):
     try:
         return await run_in_threadpool(imagery_service.raster_toolbox, await read_typed_json_object(request, ImageryAnalysisRequest))
@@ -207,6 +210,7 @@ def _requires_ee(data: dict) -> bool:
 
 
 @router.post("/imagery/scenes", dependencies=[Depends(get_current_app_viewer)])
+@offload_json
 async def imagery_scenes(request: Request, db: Session = Depends(get_db)):
     data = await read_typed_json_object(request, ImageryAnalysisRequest)
     imagery_provider_repo.refresh_cache(db)

@@ -311,7 +311,9 @@ async def test_slow_analysis_does_not_block_the_event_loop(monkeypatch):
         assert not task.done()
     finally:
         release.set()
-    assert await task == {"ok": True}
+    result = await task
+    # Heavy routes return pre-encoded JSON (app.core.offload) so encoding also stays off the event loop.
+    assert json.loads(result.body) == {"ok": True}
 
 
 @pytest.mark.parametrize("path", ["/regions/children-geometries?parent_code=33&child_endpoint=city&limit=999999", "/regions/geometry?endpoint=province&code=../../private"])

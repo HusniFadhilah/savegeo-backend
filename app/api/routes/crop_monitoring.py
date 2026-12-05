@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 
+from app.core.offload import offload_json
 from app.api.deps import require_ee
 from app.core.security import get_current_app_viewer
 from app.core.bounded_json import read_typed_json_object
@@ -43,6 +44,7 @@ def crop_monitoring_weather_providers():
 
 
 @router.post("/analyze/crop-monitoring", dependencies=[Depends(get_current_app_viewer), Depends(require_ee)])
+@offload_json
 async def analyze_crop_monitoring(request: Request, viewer: User | AdminUser = Depends(get_current_app_viewer), db: Session = Depends(get_db)):
     data = await read_typed_json_object(request, AnalysisPayload)
     try:
