@@ -105,6 +105,8 @@ jobs:
           import json
           from sqlalchemy import text
           from app.core.config import get_settings
+          from app.core.security import admin_has_permission
+          from app.db.models.admin_user import AdminUser
           from app.db.models.uploaded_model import UploadedModel
           from app.db.session import SessionLocal
           from app.services.model_catalog_service import list_carbon_models
@@ -113,6 +115,20 @@ jobs:
           trust = json.loads(getattr(settings, "model_release_public_keys_json", "{}") or "{}")
           with SessionLocal() as db:
               db.execute(text("SET TRANSACTION READ ONLY"))
+              assignments = {"importer": ("UNDIP-LEN", "model.write"),
+                  "evaluator": ("super_admin", "model.write"),
+                  "reviewer": ("SavegeoGeospatial", "model.approve"),
+                  "operator": ("admin", "model.approve")}
+              readiness = {}
+              ids = []
+              for role, (username, permission) in assignments.items():
+                  actor = db.query(AdminUser).filter_by(username=username).one_or_none()
+                  readiness[role] = bool(actor and actor.is_active and admin_has_permission(actor, permission))
+                  if actor:
+                      ids.append(actor.id)
+              readiness["distinct_accounts"] = len(ids) == 4 and len(set(ids)) == 4
+              readiness["staging_directory_exists"] = settings.model_staging_path.is_dir()
+              readiness["release_directory_exists"] = settings.model_path.is_dir()
               rows = db.query(UploadedModel).filter_by(model_type="carbon").all()
               selected = {}
               for row in rows:
@@ -136,7 +152,7 @@ jobs:
                           visible[category] += 1
                           visible["preliminary"] += int(bool((item.get("metadata_json") or {}).get("preliminary")))
                           break
-              print(json.dumps({"read_only": True, "owner_key_configured": "owner-device-b45ad22ed619" in trust,
+              print(json.dumps({"read_only": True, "owner_key_configured": "owner-device-b45ad22ed619" in trust, "readiness": readiness,
                                 "registry": selected, "visible_catalog": visible}, default=str))
           PY
           ssh -T -o BatchMode=yes -o IdentitiesOnly=yes \
