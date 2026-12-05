@@ -8,6 +8,7 @@ import logging
 import ee
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
+from app.core.offload import offload_json
 from app.api.deps import require_ee
 from app.core.security import get_current_app_viewer
 from app.core.bounded_json import read_typed_json_object
@@ -22,6 +23,7 @@ logger = logging.getLogger(__name__)
 
 
 @router.get("/landcover/reference-layers/{dataset}", dependencies=[Depends(require_feature("app.feature.land_cover"))])
+@offload_json
 async def direct_landcover_reference_layer(
     dataset: str,
     request: Request,
@@ -54,6 +56,7 @@ async def direct_landcover_reference_layer(
 
 
 @router.post("/analyze/landcover", dependencies=[Depends(require_feature("app.feature.land_cover")), Depends(require_ee)])
+@offload_json
 async def analyze_landcover(request: Request):
     data = await read_typed_json_object(request, AnalysisPayload)
     try:
@@ -74,6 +77,7 @@ async def analyze_landcover(request: Request):
 
 
 @router.post("/analyze/landcover-transition", dependencies=[Depends(require_feature("app.feature.land_cover_change")), Depends(require_ee)])
+@offload_json
 async def analyze_landcover_transition(request: Request):
     data = await read_typed_json_object(request, AnalysisPayload)
     try:
@@ -94,6 +98,7 @@ async def analyze_landcover_transition(request: Request):
 
 
 @router.post("/analyze/landcover-change-map", dependencies=[Depends(require_feature("app.feature.land_cover_change")), Depends(require_ee)])
+@offload_json
 async def analyze_landcover_change_map(request: Request):
     data = await read_typed_json_object(request, AnalysisPayload)
     try:
@@ -114,6 +119,7 @@ async def analyze_landcover_change_map(request: Request):
 
 
 @router.post("/analyze/landcover-identify", dependencies=[Depends(require_feature("app.feature.land_cover")), Depends(require_ee)])
+@offload_json
 async def identify_landcover(request: Request):
     data = await read_typed_json_object(request, AnalysisPayload)
     try:
@@ -130,6 +136,7 @@ async def identify_landcover(request: Request):
 
 
 @router.post("/analyze/landcover-hotspots", dependencies=[Depends(require_feature("app.feature.land_cover_change")), Depends(require_ee)])
+@offload_json
 async def analyze_landcover_hotspots(request: Request):
     """Ranked, vectorized pixel-change polygons (P0 hotspot detection) - see
     landcover_service.analyze_landcover_hotspots for the full contract."""
@@ -148,6 +155,7 @@ async def analyze_landcover_hotspots(request: Request):
 
 
 @router.post("/analyze/landcover-fusion", dependencies=[Depends(require_feature("app.feature.land_cover_change")), Depends(require_ee)])
+@offload_json
 async def analyze_landcover_fusion(request: Request):
     """Quality-gated optical/SAR fusion classification and change - see
     landcover_fusion_service for Q_o/Q_s, routing and the change score D."""

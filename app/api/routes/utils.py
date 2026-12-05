@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
+from app.core.offload import offload_json
 from app.core.isolated_process import run_isolated
 from app.core.http import SHP_JSON_BODY_LIMIT_BYTES
 from app.core.bounded_json import validate_typed_json_object
@@ -166,6 +167,7 @@ def parse_aoi(payload: ParseAoiRequest):
 
 
 @router.post("/convert_shp")
+@offload_json
 async def convert_shp(request: Request):
     zip_bytes: bytes | None = None
     original_name = "shapefile"

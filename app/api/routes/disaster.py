@@ -17,6 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from starlette.concurrency import run_in_threadpool
 
+from app.core.offload import offload_json
 from app.api.deps import require_ee
 from app.core.bounded_json import read_typed_json_object
 from app.core.security import get_current_disaster_viewer
@@ -117,6 +118,7 @@ def get_wind(
 
 
 @router.post("/fire-multi-source", dependencies=[Depends(get_current_disaster_viewer)])
+@offload_json
 async def load_fire_multi_source(request: Request):
     try:
         return await run_in_threadpool(
@@ -131,6 +133,7 @@ async def load_fire_multi_source(request: Request):
 
 
 @router.post("/fire-big-boundaries", dependencies=[Depends(get_current_disaster_viewer)])
+@offload_json
 async def load_fire_big_boundaries(request: Request):
     try:
         return await run_in_threadpool(
@@ -146,6 +149,7 @@ async def load_fire_big_boundaries(request: Request):
 
 
 @router.post("/fire-import", dependencies=[Depends(get_current_disaster_viewer)])
+@offload_json
 async def import_fire_observations(request: Request):
     try:
         return await run_in_threadpool(
@@ -172,6 +176,7 @@ def get_bmkg_alerts(limit: int = Query(default=30, ge=1, le=100), viewer=Depends
 
 
 @router.post("/dem-slope", dependencies=[Depends(get_current_disaster_viewer), Depends(require_ee)])
+@offload_json
 async def get_disaster_dem_slope(request: Request):
     data = await read_typed_json_object(request, AoiRequest)
     try:
@@ -181,6 +186,7 @@ async def get_disaster_dem_slope(request: Request):
 
 
 @router.post("/event-map", dependencies=[Depends(get_current_disaster_viewer), Depends(require_ee)])
+@offload_json
 async def get_disaster_event_map(request: Request):
     """Run before/after event analysis for the interactive disaster map.
 
