@@ -20,10 +20,10 @@ from app.core.security import get_current_disaster_viewer
 import app.api.routes.regions as regions_route
 from app.db.models.disaster_event import DisasterEvent
 from app.db.models.hotspot import Hotspot
-from app.db.models.wildfire_hotspot import WildfireHotspot
 from app.db.session import get_db
 from app.registries import disaster_model_registry
 from app.repositories import disaster_repo
+from app.services import wildfire_hotspot_metrics
 from app.services import (
     cams_archive_service,
     cams_emissions_service,
@@ -416,22 +416,12 @@ def _stored_wildfire_data(
     )
 
 
-def _hotspot_counts(db: Session, event_ids: list[int]) -> dict[int, tuple[int, int]]:
-    """Published hotspot and high-confidence counts for a page of events, in two queries."""
-    if not event_ids:
+def _hotspot_counts(db: Session, events: list[DisasterEvent]) -> dict[int, tuple[int, int]]:
+    """Published hotspot and high-confidence counts for a page of events (cached per sync, finding C-7)."""
+    if not events:
         return {}
-    confidence = func.lower(func.coalesce(
-        WildfireHotspot.stats["confidence_category"].as_string(),
-        WildfireHotspot.stats["confidence_label"].as_string(),
-    ))
-    counts = {
-        event_id: (int(total), int(high))
-        for event_id, total, high in db.execute(
-            select(WildfireHotspot.event_id, func.count(), func.count().filter(confidence == "high"))
-            .where(WildfireHotspot.event_id.in_(event_ids), WildfireHotspot.is_published.is_(True))
-            .group_by(WildfireHotspot.event_id)
-        )
-    }
+    event_ids = [event.id for event in events]
+    counts = wildfire_hotspot_metrics.published_counts(db, events)
     missing = [event_id for event_id in event_ids if counts.get(event_id, (0, 0))[0] == 0]
     if missing:
         for event_id, total in db.execute(
@@ -495,7 +485,7 @@ def list_wildfire_events(
                 # The persisted cache remains readable when NASA FIRMS is
                 # temporarily unavailable.
                 pass
-    hotspot_counts = _hotspot_counts(db, [event.id for event in events])
+    hotspot_counts = _hotspot_counts(db, events)
     model = disaster_model_registry.get_model("fire_burned_area_v1")
     burned_area_inputs = (disaster_repo.list_published_analyses_batch(db, [event.id for event in events], "fire_burned_area_v1")
                           if model and model.get("enabled") else {})

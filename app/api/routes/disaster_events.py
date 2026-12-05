@@ -19,7 +19,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from app.core.pagination import PageWindow, page_window, set_page_headers
 from pydantic import BaseModel, Field
 from shapely.geometry import box, mapping, shape
-from sqlalchemy import case, func, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.security import get_current_disaster_viewer
@@ -31,13 +31,13 @@ from app.db.models.analysis_run import AnalysisRun
 from app.services.disaster_completeness_service import build_completeness
 from app.db.models.hotspot import Hotspot
 from app.db.models.satellite_imagery import SatelliteImagery
-from app.db.models.wildfire_hotspot import WildfireHotspot
 from app.db.session import get_db
 from app.registries import disaster_model_registry
 from app.repositories import disaster_repo
 from app.services.disaster_cross_layer_service import get_available_cross_layer_stats
 from app.services import disaster_capability_service
 from app.services import samgeo_service
+from app.services import wildfire_hotspot_metrics
 from app.services import local_imagery_tile_service
 from app.services.gee_common import AnalysisError, public_analysis_error
 from app.services.disaster_analysis_service import serialize_result_for_view
@@ -210,28 +210,13 @@ def _compatible_model_ids(event: DisasterEvent) -> set[str]:
 
 def _wildfire_metrics_by_event(db: Session, events: list[DisasterEvent]) -> dict[int, tuple[int, int]]:
     """Aggregate FIRMS card metrics in SQL without loading every hotspot JSON row."""
-    event_ids = [event.id for event in events if event.disaster_type == "forest_fire"]
+    fire_events = [event for event in events if event.disaster_type == "forest_fire"]
+    event_ids = [event.id for event in fire_events]
     if not event_ids:
         return {}
-
-    confidence = func.lower(func.coalesce(
-        WildfireHotspot.stats["confidence_category"].as_string(),
-        WildfireHotspot.stats["confidence_label"].as_string(),
-        "",
-    ))
-    wildfire_rows = db.execute(
-        select(
-            WildfireHotspot.event_id,
-            func.count(WildfireHotspot.id),
-            func.coalesce(func.sum(case((confidence == "high", 1), else_=0)), 0),
-        )
-        .where(
-            WildfireHotspot.event_id.in_(event_ids),
-            WildfireHotspot.is_published.is_(True),
-        )
-        .group_by(WildfireHotspot.event_id)
-    ).all()
-    metrics = {event_id: (int(total), int(high or 0)) for event_id, total, high in wildfire_rows}
+    # Cached per event and sync timestamp; see app.services.wildfire_hotspot_metrics (finding C-7).
+    metrics = {event_id: counts for event_id, counts in wildfire_hotspot_metrics.published_counts(db, fire_events).items()
+               if counts[0] > 0}
 
     # Preserve compatibility with older admin-curated hotspot rows when FIRMS
     # has not yet stored any published observations for an event.
