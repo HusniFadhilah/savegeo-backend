@@ -70,7 +70,8 @@ def carbon_result_snapshot(result: dict[str, Any]) -> dict[str, Any]:
         "reference_dataset_year", "analysis_year", "requested_analysis_year", "reference_year",
         "scale", "summary_scale_m", "map_resolution_m", "map_resolution_crs", "reference_support_m",
         "depth_cm", "source_period", "validation_type", "validation_metrics", "validation_samples",
-        "n_samples", "training_samples", "validation_note", "data_value_kind", "display_mode",
+        "n_samples", "training_samples", "validation_note", "temporal_extrapolation",
+        "temporal_validation_status", "year_composite_status", "data_value_kind", "display_mode",
         "cv_metrics", "spatial_cv_metrics",
         "calibration",
     )

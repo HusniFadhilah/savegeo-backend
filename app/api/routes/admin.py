@@ -652,6 +652,7 @@ def _compute_uploaded_model_evaluation(
     group_column: str,
     training_groups: set[str],
     model_type: str,
+    artifact_format: str = "onnx",
 ) -> tuple[str, dict, dict]:
     try:
         text_data = raw.decode("utf-8-sig")
@@ -693,9 +694,13 @@ def _compute_uploaded_model_evaluation(
     from app.inference.safe_model import OnnxRegressor
     import numpy as np
 
-    model = OnnxRegressor(raw_model, {})
     observed = np.asarray(targets, dtype=float)
-    predicted = model.predict(np.asarray(rows, dtype=float))
+    if artifact_format == "gee_saved_ensemble":
+        from app.inference.safe_ensemble import predict_ensemble
+        predicted = predict_ensemble(raw_model, feature_names, rows)
+    else:
+        model = OnnxRegressor(raw_model, {})
+        predicted = model.predict(np.asarray(rows, dtype=float))
     if model_type == "landcover":
         classes = sorted(set(observed.tolist()))
         predicted_classes = np.rint(predicted)
@@ -986,6 +991,8 @@ async def upload_model(
     if release_manifest is not None:
         model_metadata["release_target"] = release_manifest["target"]
         model_metadata["release_scope"] = release_manifest["scope"]
+        if release_manifest.get("schema_version") == 2:
+            model_metadata["inference_contract"] = release_manifest["inference_contract"]
     if set_default:
         raise HTTPException(status_code=400, detail="Review and activate the uploaded model before setting a default")
     await run_in_threadpool(dest.write_bytes, raw)
@@ -1045,7 +1052,8 @@ async def admin_model_evaluate(
                        .execution_options(populate_existing=True)).scalar_one_or_none()
     if model is None:
         raise HTTPException(404, "Model not found")
-    if (model.metadata_json or {}).get("format") != "onnx":
+    artifact_format = (model.metadata_json or {}).get("format")
+    if artifact_format not in {"onnx", "gee_saved_ensemble"}:
         raise HTTPException(409, "This model uses an internal evaluation pipeline and cannot be evaluated with the uploaded ONNX CSV endpoint")
     if model.lifecycle_state not in {"experimental", "evaluated"}:
         raise HTTPException(409, "This model version is no longer editable or evaluable")
@@ -1075,15 +1083,18 @@ async def admin_model_evaluate(
     try:
         if admin.id in {model.uploaded_by, model.imported_by}:
             raise HTTPException(409, detail={"code": "separation_of_duties", "message": "Uploader or importer cannot evaluate their own model"})
-        await run_in_threadpool(validate_onnx, exact_path.read_bytes())
+        if artifact_format == "onnx":
+            await run_in_threadpool(validate_onnx, exact_path.read_bytes())
+        elif target_unit.strip() != (model.metadata_json or {}).get("target_unit"):
+            raise HTTPException(422, "Evaluation target unit must match the ensemble contract")
         dataset_sha, metrics_out, manifest = await run_in_threadpool(
             _compute_uploaded_model_evaluation, raw, exact_path, feature_names, target_column,
-            group_column, training_groups, model.model_type,
+            group_column, training_groups, model.model_type, artifact_format,
         )
     except HTTPException:
         raise
     except Exception as exc:  # noqa: BLE001 - return a bounded inference/evaluation error
-        raise HTTPException(422, "The ONNX model could not evaluate this dataset schema") from exc
+        raise HTTPException(422, "The model could not evaluate this dataset schema") from exc
     if dataset_sha != model.artifact_sha256:
         raise HTTPException(409, "Model artifact changed during evaluation")
     manifest.update({"split_method": split_method, "target_unit": target_unit.strip(),
@@ -1111,9 +1122,16 @@ async def admin_model_evaluate(
         raise HTTPException(503, "Encrypted storage for evaluation data is not configured") from exc
     model.lifecycle_state = "evaluated"
     model.approved_by = model.approved_at = model.approval_digest = None
+    prior_manifest_sha = model.release_manifest_sha256
+    # Evaluation evidence changed: preserve the previous identity in audit and
+    # require a release owner to sign this exact report before a new review.
+    model.release_manifest = None
+    model.release_manifest_sha256 = model.release_signing_key_id = None
+    model.release_signature_verified = False
     db.add(AuditLog(admin_user_id=admin.id, action="model.evaluate", resource_type="uploaded_model",
         resource_id=str(model.id), detail={"artifact_sha256": model.artifact_sha256,
             "dataset_sha256": hashlib.sha256(raw).hexdigest(), "metrics": metrics_out,
+            "invalidated_release_manifest_sha256": prior_manifest_sha,
             "provenance_status": manifest["provenance_status"]}))
     db.commit()
     db.refresh(evaluation)

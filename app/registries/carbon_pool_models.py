@@ -91,7 +91,7 @@ def get_builtin_carbon_model(name, db=None):
     if (name or "").startswith("reference_"):
         from app.services.carbon_saved_models import saved_reference_models
 
-        saved = saved_reference_models(name=name, db=db)
+        saved = saved_reference_models(name=name, db=db, internal=True)
         return saved[0] if saved else None
     model = BUILTIN_CARBON_POOL_MODELS.get(name or "")
     return deepcopy(model) if model else None

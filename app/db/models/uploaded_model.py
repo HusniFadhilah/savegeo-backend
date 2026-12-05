@@ -127,6 +127,9 @@ class UploadedModel(Base):
             "builtin", "time_series_supported", "compatible_reference_datasets",
             "target_dataset", "target_pool", "units", "description", "limitations",
             "reference_dataset", "reference_datasets", "training_source", "pool",
+            "training_bbox", "target_unit", "target_dataset_key", "depth_cm",
+            "validation_metrics", "validation_type", "validation_samples", "inference_contract",
+            "selection_priority", "evaluation_comparison_id", "preprocessing_version",
         }
         data["metadata_json"] = {k: v for k, v in (self.metadata_json or {}).items() if k in public_keys}
         return data
