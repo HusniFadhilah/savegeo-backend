@@ -9,6 +9,7 @@ import ee
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
+from app.core.offload import offload_json
 from app.api.deps import require_ee
 from app.core.viewer_features import require_feature
 from app.core.bounded_json import read_typed_json_object
@@ -22,6 +23,7 @@ logger = logging.getLogger(__name__)
 
 
 @router.post("/timeseries", dependencies=[Depends(require_feature("app.feature.vegetation_indices")), Depends(require_ee)])
+@offload_json
 async def analyze_timeseries(request: Request, db: Session = Depends(get_db)):
     data = await read_typed_json_object(request, AnalysisPayload)
     try:
