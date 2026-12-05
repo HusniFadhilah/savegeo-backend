@@ -112,7 +112,7 @@ granite-biomass = [
     "torchvision==0.28.0",
     "terratorch==1.2.13",
     "lightning>=2.6.6",
-    "filelock>=4.2.1",
+    "filelock>=4.3.0",
     "fsspec>=2026.6.0",
     "geopandas>=1.1.2",
     "jsonargparse[signatures]>=4.27.7",
