@@ -2,6 +2,13 @@
 
 Predictions use the stored SaveGeo GEDI/Sentinel-2 model through the existing
 CarbonInferenceEngine and Earth Engine. No catalog or database state is changed.
+
+``--bu-dessy-csv`` takes either the one-plot test fixture or the multi-plot file
+built by ``scripts.prepare_bu_dessy_validation`` from the partner package. With
+several plots the report adds metrics per location, separately for plots inside
+and outside the model's training region, and a leave-one-location-out linear
+recalibration that shows whether field data from other places improve a place
+the correction never saw.
 """
 from __future__ import annotations
 
@@ -87,11 +94,19 @@ def load_dahana(path: Path) -> list[dict[str, Any]]:
 
 def load_bu_dessy(path: Path) -> list[dict[str, Any]]:
     with path.open(encoding="utf-8-sig", newline="") as stream:
-        return _plot_summary(
-            list(csv.DictReader(stream)), dataset="Bu Dessy independent validation",
-            plot_key="Point ID", year_key="Tahun", area_key="Luas Plot (m2)",
-            biomass_key="Biomassa (kg)", latitude_key="Latitude", longitude_key="Longitude",
-        )
+        rows = list(csv.DictReader(stream))
+    plots = _plot_summary(
+        rows, dataset="Bu Dessy independent validation",
+        plot_key="Point ID", year_key="Tahun", area_key="Luas Plot (m2)",
+        biomass_key="Biomassa (kg)", latitude_key="Latitude", longitude_key="Longitude",
+    )
+    # The single-plot fixture has no location column; the multi-plot file from
+    # scripts.prepare_bu_dessy_validation does. Location keeps a place's plots together
+    # in the leave-one-location-out check.
+    labels = {str(row.get("Point ID", "")).strip(): str(row.get("Lokasi") or "").strip().lower() for row in rows}
+    for plot in plots:
+        plot["location"] = labels.get(plot["plot_id"]) or f"plot-{plot['plot_id']}"
+    return plots
 
 
 def local_utm_epsg(longitude: float, latitude: float) -> int:
@@ -180,8 +195,93 @@ def error_metrics(observed: list[float], predicted: list[float]) -> dict[str, An
         "bias_mg_c_ha": sum(errors) / len(errors),
         "rmse_mg_c_ha": math.sqrt(sum(error * error for error in errors) / len(errors)),
         "mae_mg_c_ha": sum(abs(error) for error in errors) / len(errors),
+        "median_absolute_error_mg_c_ha": _median([abs(error) for error in errors]),
         "r2": None if len(errors) < 2 else _r2(observed, predicted),
+        "pearson_r": None if len(errors) < 3 else _pearson(observed, predicted),
         "qualification": "single_plot_preliminary_not_generalizable" if len(errors) == 1 else "preliminary",
+    }
+
+
+def _median(values: list[float]) -> float:
+    ordered = sorted(values)
+    middle = len(ordered) // 2
+    return ordered[middle] if len(ordered) % 2 else (ordered[middle - 1] + ordered[middle]) / 2
+
+
+def _pearson(observed: list[float], predicted: list[float]) -> float | None:
+    n = len(observed)
+    mean_o, mean_p = sum(observed) / n, sum(predicted) / n
+    so = math.sqrt(sum((o - mean_o) ** 2 for o in observed))
+    sp = math.sqrt(sum((p - mean_p) ** 2 for p in predicted))
+    if so <= 0 or sp <= 0:
+        return None
+    return sum((o - mean_o) * (p - mean_p) for o, p in zip(observed, predicted, strict=True)) / (so * sp)
+
+
+def _fit_linear(pairs: list[tuple[float, float]]) -> tuple[float, float]:
+    """Least-squares ``observed = intercept + slope * predicted``."""
+    n = len(pairs)
+    mean_p = sum(p for p, _ in pairs) / n
+    mean_o = sum(o for _, o in pairs) / n
+    spread = sum((p - mean_p) ** 2 for p, _ in pairs)
+    slope = 0.0 if spread <= 0 else sum((p - mean_p) * (o - mean_o) for p, o in pairs) / spread
+    return mean_o - slope * mean_p, slope
+
+
+def leave_one_location_out_recalibration(plots: list[dict[str, Any]]) -> dict[str, Any]:
+    """Refit a linear correction on the other locations and score each held-out location.
+
+    This tests whether field data from some places improve the model at a place the
+    correction never saw. Plots of one location are always held out together.
+    """
+    rows = [plot for plot in plots if plot.get("prediction_mg_c_ha") is not None]
+    locations = sorted({str(plot["location"]) for plot in rows})
+    if len(locations) < 3:
+        return {"status": "not_computed", "reason": "needs plots from at least three locations",
+                "n_locations": len(locations)}
+    observed, corrected, raw, folds = [], [], [], []
+    for location in locations:
+        training = [(float(p["prediction_mg_c_ha"]), float(p["observed_mg_c_ha"]))
+                    for p in rows if str(p["location"]) != location]
+        intercept, slope = _fit_linear(training)
+        held_out = [p for p in rows if str(p["location"]) == location]
+        for plot in held_out:
+            prediction = float(plot["prediction_mg_c_ha"])
+            observed.append(float(plot["observed_mg_c_ha"]))
+            raw.append(prediction)
+            corrected.append(max(0.0, intercept + slope * prediction))
+        folds.append({"location": location, "n_plots": len(held_out),
+                      "intercept_mg_c_ha": intercept, "slope": slope})
+    adjusted = error_metrics(observed, corrected)
+    baseline = error_metrics(observed, raw)
+    return {
+        "status": "computed",
+        "method": "linear recalibration observed = a + b * predicted, leave one location out",
+        **adjusted,
+        "baseline_metrics": baseline,
+        "rmse_improvement_mg_c_ha": baseline["rmse_mg_c_ha"] - adjusted["rmse_mg_c_ha"],
+        "n_locations": len(locations),
+        "folds": folds,
+    }
+
+
+def inside_training_region(plot: dict[str, Any], region: dict[str, Any]) -> bool | None:
+    """Whether a plot lies in the model's training bounding box (None when unknown)."""
+    if region.get("type") != "bbox":
+        return None
+    return (float(region["min_lon"]) <= float(plot["longitude"]) <= float(region["max_lon"])
+            and float(region["min_lat"]) <= float(plot["latitude"]) <= float(region["max_lat"]))
+
+
+def metrics_by_location(plots: list[dict[str, Any]]) -> dict[str, Any]:
+    grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for plot in plots:
+        if plot.get("prediction_mg_c_ha") is not None:
+            grouped[str(plot["location"])].append(plot)
+    return {
+        location: error_metrics([float(p["observed_mg_c_ha"]) for p in members],
+                                [float(p["prediction_mg_c_ha"]) for p in members])
+        for location, members in sorted(grouped.items())
     }
 
 
@@ -287,8 +387,8 @@ def _sha256(path: Path) -> str:
 def run(args: argparse.Namespace) -> dict[str, Any]:
     calibration = load_dahana(args.dahana_csv)
     validation = load_bu_dessy(args.bu_dessy_csv)
-    if len(validation) != 1:
-        raise ValueError("This initial C13 report expects exactly one independent Bu Dessy plot")
+    if not validation:
+        raise ValueError("The Bu Dessy file contains no plot")
     from app.core.config import get_settings
     from app.inference.carbon_inference import CarbonInferenceEngine
     from app.inference.carbon_model import CarbonEstimationModel
@@ -320,28 +420,41 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
 
     offset = fit_bias_offset(calibration)
     dahana_lopo = leave_one_plot_out_bias_offset(calibration)
-    validation_plot = validation[0]
-    year = int(validation_plot["survey_year"])
-    if year > datetime.now(UTC).year:
-        raise ValueError("A field survey year cannot be later than the current year")
-    predictions, image_count, pixel_counts = _predict_plot_means(engine, validation, year)
-    raw_prediction = predictions.get(str(validation_plot["plot_id"]))
-    if raw_prediction is None:
-        raise ValueError("Bu Dessy plot has no valid model pixels; C13 metrics cannot be computed")
-    cross_site_offset_diagnostic = max(0.0, raw_prediction + offset)
-    validation_plot.update({
-        "prediction_mg_c_ha": raw_prediction,
-        "dahana_offset_counterfactual_mg_c_ha": cross_site_offset_diagnostic,
-        "prediction_status": "computed",
-        "prediction_year": year,
-        "source_images_used": image_count,
-        "model_scale_m": MODEL_SCALE_M,
-        "sampling_crs": validation_plot["sampling_crs"],
-        "sampled_model_pixels": pixel_counts.get(str(validation_plot["plot_id"])),
-    })
-    observed = [float(validation_plot["observed_mg_c_ha"])]
-    raw = [raw_prediction]
-    counterfactual = [cross_site_offset_diagnostic]
+    region = metadata.get("training_region") or {}
+    for year in sorted({int(plot["survey_year"]) for plot in validation}):
+        if year > datetime.now(UTC).year:
+            raise ValueError("A field survey year cannot be later than the current year")
+        year_plots = [plot for plot in validation if int(plot["survey_year"]) == year]
+        predictions, image_count, pixel_counts = _predict_plot_means(engine, year_plots, year)
+        for plot in year_plots:
+            prediction = predictions.get(str(plot["plot_id"]))
+            plot.update({
+                "prediction_mg_c_ha": prediction,
+                "dahana_offset_counterfactual_mg_c_ha": None if prediction is None else max(0.0, prediction + offset),
+                "prediction_status": "computed" if prediction is not None else "no_valid_pixels",
+                "prediction_year": year,
+                "source_images_used": image_count,
+                "model_scale_m": MODEL_SCALE_M,
+                "sampled_model_pixels": pixel_counts.get(str(plot["plot_id"])),
+                "inside_model_training_region": inside_training_region(plot, region),
+            })
+    predicted = [plot for plot in validation if plot["prediction_mg_c_ha"] is not None]
+    if not predicted:
+        raise ValueError("No Bu Dessy plot has valid model pixels; C13 metrics cannot be computed")
+    observed = [float(plot["observed_mg_c_ha"]) for plot in predicted]
+    raw = [float(plot["prediction_mg_c_ha"]) for plot in predicted]
+    counterfactual = [float(plot["dahana_offset_counterfactual_mg_c_ha"]) for plot in predicted]
+    outside = [plot for plot in predicted if plot["inside_model_training_region"] is False]
+    inside = [plot for plot in predicted if plot["inside_model_training_region"] is True]
+    raw_error = error_metrics(observed, raw)
+    blockers = [
+        "The 20 x 20 m field plots are smaller than the model's 30 m native analysis scale.",
+        "Field biomass comes from allometric equations, not destructive sampling.",
+    ]
+    if len(predicted) == 1:
+        blockers.insert(0, "Only one independent field validation plot is available.")
+    if raw_error["r2"] is None or raw_error["r2"] <= 0:
+        blockers.insert(0, "The model explains none of the between-plot variation in field carbon (R2 <= 0).")
     report = {
         "report_type": "savegeo_c13_preliminary_field_validation",
         "created_at_utc": datetime.now(UTC).isoformat(),
@@ -360,14 +473,10 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             "model_file_sha256": _sha256(model_path),
             "field_support_note": "A metric square polygon is created from the measured plot area in local UTM coordinates, transformed to WGS84, then the predicted image is reduced with a mean over that exact footprint at the model's 30 m scale. The 20 x 20 m plot is smaller than a 30 m pixel, so this remains a coarse-support preliminary comparison and not a 20 m map validation.",
             "grid_alignment_note": "Each plot mean is reduced at the declared 30 m scale and that plot's local UTM CRS. Earth Engine therefore resamples the prediction image to an explicit metric analysis grid instead of silently using the first band's native projection.",
-            "time_note": "The field files contain survey years but not dates. The 2024 Bu Dessy field year is later than this model's 2023 training year, and the annual Sentinel-2 composite may include imagery acquired after the field visit.",
+            "time_note": "The field files contain survey years but not dates. Each plot is compared with the annual prediction of its own survey year (2024 or 2026), later than this model's 2023 training year; the annual Sentinel-2 composite may include imagery acquired after the field visit.",
             "catalog_or_database_changed": False,
             "activation_eligible": False,
-            "activation_blockers": [
-                "Only one independent field validation plot is available.",
-                "The model training region includes the Bu Dessy coordinate, so this is not spatially independent of model training.",
-                "The 20 x 20 m field plot is smaller than the model's 30 m native analysis scale.",
-            ],
+            "activation_blockers": blockers,
         },
         "calibration": {
             "dataset": "PT Dahana 2026 field inventory",
@@ -384,19 +493,31 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         "validation": {
             "dataset": "Bu Dessy field inventory, independent of Dahana calibration",
             "dataset_sha256": _sha256(args.bu_dessy_csv),
-            "n_plots": 1,
+            "n_plots": len(validation),
+            "n_plots_with_prediction": len(predicted),
+            "n_locations": len({str(plot["location"]) for plot in predicted}),
             "field_basis": "dry above-ground biomass; 20 x 20 m (400 m2); standard carbon fraction 0.47",
-            "observed_mg_c_ha": observed[0],
-            "plot_result": validation_plot,
-            "raw_model_error": error_metrics(observed, raw),
+            "observed_mg_c_ha": observed[0] if len(observed) == 1 else None,
+            "observed_mean_mg_c_ha": sum(observed) / len(observed),
+            "predicted_mean_mg_c_ha": sum(raw) / len(raw),
+            "plot_result": predicted[0] if len(predicted) == 1 else None,
+            "plot_results": validation,
+            "raw_model_error": raw_error,
+            "raw_model_error_outside_training_region": error_metrics(
+                [float(p["observed_mg_c_ha"]) for p in outside], [float(p["prediction_mg_c_ha"]) for p in outside],
+            ) if outside else None,
+            "raw_model_error_inside_training_region": error_metrics(
+                [float(p["observed_mg_c_ha"]) for p in inside], [float(p["prediction_mg_c_ha"]) for p in inside],
+            ) if inside else None,
+            "raw_model_error_by_location": metrics_by_location(predicted),
+            "field_recalibration_leave_one_location_out": leave_one_location_out_recalibration(predicted),
             "dahana_offset_counterfactual_only": {
                 **error_metrics(observed, counterfactual),
                 "status": "out_of_domain_diagnostic_only",
                 "eligible_for_model_selection": False,
                 "reason": "The offset was fitted on Dahana plots and is outside that calibration site's domain; the value is shown only to document what the old cross-site adjustment would have done.",
             },
-            "spatial_independence_note": "The field CSV is independent of the Dahana calibration data. However, this model was trained on GEDI reference data within a 1 degree training region that includes the Bu Dessy coordinate; this is not a spatially independent holdout relative to model training.",
-            "interpretation": "The raw prediction substantially underestimates this plot. One plot cannot support retraining or a general accuracy claim. Keep this model inactive until the input/model mismatch is reviewed and several spatially independent plots are evaluated.",
+            "spatial_independence_note": "The field CSV is independent of the Dahana calibration data. Plots inside the model's training bounding box are not spatially independent of model training; plots outside it are reported separately.",
         },
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -453,13 +574,20 @@ def main() -> int:
         temporary.replace(args.output)
         print(json.dumps(report, ensure_ascii=False, allow_nan=False))
         return 2
+    validation_report = report["validation"]
     print(json.dumps({
         "status": report["status"],
         "calibration_plots": report["calibration"]["n_plots_with_prediction"],
-        "bu_dessy_observed_mg_c_ha": report["validation"]["observed_mg_c_ha"],
-        "bu_dessy_prediction_mg_c_ha": report["validation"]["plot_result"]["prediction_mg_c_ha"],
-        "raw_error": report["validation"]["raw_model_error"],
-        "dahana_offset_counterfactual_only": report["validation"]["dahana_offset_counterfactual_only"],
+        "bu_dessy_plots_with_prediction": validation_report["n_plots_with_prediction"],
+        "bu_dessy_observed_mean_mg_c_ha": validation_report["observed_mean_mg_c_ha"],
+        "bu_dessy_predicted_mean_mg_c_ha": validation_report["predicted_mean_mg_c_ha"],
+        "raw_error": validation_report["raw_model_error"],
+        "raw_error_outside_training_region": validation_report["raw_model_error_outside_training_region"],
+        "field_recalibration_leave_one_location_out": {
+            key: validation_report["field_recalibration_leave_one_location_out"].get(key)
+            for key in ("status", "n_plots", "bias_mg_c_ha", "rmse_mg_c_ha", "mae_mg_c_ha", "r2")
+        },
+        "dahana_offset_counterfactual_only": validation_report["dahana_offset_counterfactual_only"],
         "output": str(args.output),
     }, ensure_ascii=False, allow_nan=False))
     return 0
