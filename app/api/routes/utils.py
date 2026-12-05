@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Query
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
+from starlette.responses import Response
 
 from app.core.offload import offload_json
 from app.core.isolated_process import run_isolated
@@ -215,10 +216,11 @@ async def convert_shp(request: Request):
             result = await run_in_threadpool(
                 run_isolated,
                 "shapefile",
-                {"source": str(source)},
+                {"source": str(source), "name": Path(original_name).stem or "shapefile"},
                 timeout=30,
                 memory_mib=1024,
                 max_output_bytes=16 * 1024 * 1024,
+                raw=True,
             )
     except ValueError as exc:
         message = str(exc)
@@ -231,5 +233,5 @@ async def convert_shp(request: Request):
     except Exception as exc:  # noqa: BLE001
         logger.warning("Isolated shapefile conversion failed (%s)", type(exc).__name__)
         raise HTTPException(status_code=503, detail="Parser shapefile sementara tidak tersedia.") from exc
-    result["name"] = result.get("name") or Path(original_name).stem or "shapefile"
-    return result
+    # The subprocess already wrote the final JSON (name included); pass it through untouched.
+    return Response(content=result, media_type="application/json")

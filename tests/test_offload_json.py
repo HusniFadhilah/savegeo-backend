@@ -85,3 +85,43 @@ def test_every_heavy_route_is_decorated():
               carbon.analyze_carbon_local, landcover.analyze_landcover, vegetation.analyze_vegetation,
               timeseries.analyze_timeseries, imagery.imagery_scenes]
     assert all(getattr(route, "__wrapped__", None) is not None for route in routes)
+
+
+def _shapefile_zip(name="kebun", label="Desa Ü"):
+    import io
+    import zipfile
+
+    import shapefile
+
+    buffers = {key: io.BytesIO() for key in ("shp", "shx", "dbf")}
+    writer = shapefile.Writer(shp=buffers["shp"], shx=buffers["shx"], dbf=buffers["dbf"], shapeType=shapefile.POLYGON)
+    writer.field("label", "C")
+    writer.poly([[[110.0, -7.0], [110.0, -6.9], [110.1, -6.9], [110.0, -7.0]]])
+    writer.record(label)
+    writer.close()
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as zf:
+        for key, buffer in buffers.items():
+            zf.writestr(f"{name}.{key}", buffer.getvalue())
+    return archive.getvalue()
+
+
+def test_shapefile_result_is_passed_through_from_the_subprocess(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.api.routes import utils
+
+    parsed = []
+    original_loads = utils.json.loads
+    monkeypatch.setattr(utils.json, "loads", lambda *a, **k: parsed.append(1) or original_loads(*a, **k))
+    app = FastAPI()
+    app.include_router(utils.router)
+    for dependency in utils.router.dependencies:
+        app.dependency_overrides[dependency.dependency] = lambda: None
+    response = TestClient(app).post("/utils/convert_shp", files={"file": ("upload.zip", _shapefile_zip(), "application/zip")})
+    parsed_by_route = len(parsed)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["name"] == "kebun" and body["feature_count"] == 1
+    assert body["geojson"]["features"][0]["properties"]["label"] == "Desa Ü"
+    assert parsed_by_route == 0, "the route must not parse the subprocess result"

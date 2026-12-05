@@ -10,7 +10,7 @@ import zipfile
 from app.core.shapefile_limits import SHP_MAX_MEMBER_BYTES
 
 
-def inspect_shapefile_archive(source_path: str) -> dict:
+def inspect_shapefile_archive(source_path: str, fallback_name: str = "shapefile") -> dict:
     """Parse one bounded shapefile archive without extracting member paths."""
     import io
     import stat
@@ -80,7 +80,7 @@ def inspect_shapefile_archive(source_path: str) -> dict:
     if not features:
         raise ValueError("Shapefile contains no features")
     return {"geojson": {"type": "FeatureCollection", "features": features},
-        "feature_count": len(features), "name": Path(base).name}
+        "feature_count": len(features), "name": Path(base).name or fallback_name}
 
 
 def main():
@@ -134,10 +134,13 @@ def main():
                     overview_resampling=payload["resampling"], bigtiff="IF_SAFER")
         result = {"converted": True}
     elif kind == "shapefile":
-        result = inspect_shapefile_archive(payload["source"])
+        result = inspect_shapefile_archive(payload["source"], str(payload.get("name") or "shapefile"))
     else:
         raise ValueError("Unknown native task")
-    Path(sys.argv[2]).write_text(json.dumps(result, default=str), encoding="utf-8")
+    Path(sys.argv[2]).write_text(json.dumps(
+        result, ensure_ascii=False, allow_nan=False, separators=(",", ":"),
+        default=lambda value: value.isoformat() if hasattr(value, "isoformat") else str(value),
+    ), encoding="utf-8")
 
 
 if __name__ == "__main__":
