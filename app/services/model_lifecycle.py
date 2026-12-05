@@ -28,7 +28,7 @@ def artifact_path(model: UploadedModel) -> Path:
     staging_path = getattr(settings, "model_staging_path", settings.model_path)
     staging_root = staging_path.resolve()
     path = Path(model.filepath)
-    if path.is_symlink():
+    if path.is_symlink() or any(parent.is_symlink() for parent in path.parents):
         raise HTTPException(409, "Model artifact is not available for evaluation")
     resolved = path.resolve()
     metadata = model.metadata_json or {}
@@ -48,9 +48,19 @@ def artifact_path(model: UploadedModel) -> Path:
     )
     if not (resolved.is_relative_to(root) or resolved.is_relative_to(staging_root)) or not resolved.is_file() or not supported:
         raise HTTPException(409, "Model artifact is not available for evaluation")
+    if artifact_format == "gee_saved_ensemble" and resolved.stat().st_size > 32 * 1024 * 1024:
+        raise HTTPException(409, "Ensemble artifact exceeds size limit")
     digest = hashlib.sha256(resolved.read_bytes()).hexdigest()
     if not model.artifact_sha256 or digest != model.artifact_sha256:
         raise HTTPException(409, "Model artifact changed; upload a new immutable version")
+    if artifact_format == "gee_saved_ensemble":
+        from app.inference.safe_ensemble import parse_ensemble
+        try:
+            artifact, _ = parse_ensemble(resolved.read_bytes(), model.feature_names or [])
+            if artifact["algorithm"] != model.algorithm:
+                raise ValueError("Ensemble algorithm disagrees with registry")
+        except ValueError as exc:
+            raise HTTPException(409, "Invalid or oversized ensemble artifact") from exc
     return resolved
 
 
@@ -89,6 +99,13 @@ def latest_evaluation(db: Session, model: UploadedModel) -> UploadedModelEvaluat
     ).scalar_one_or_none()
     if evaluation is None or evaluation.artifact_sha256 != model.artifact_sha256:
         raise HTTPException(409, "A server-computed evaluation for this exact model version is required")
+    release = getattr(model, "release_manifest", None) or {}
+    if release.get("schema_version") in {1, 2}:
+        from app.services.model_release_manifest import canonical_json_bytes, evaluation_report
+        report_digest = hashlib.sha256(canonical_json_bytes(evaluation_report(model, evaluation))).hexdigest()
+        if (release.get("evaluation_report_sha256") != report_digest
+                or (release.get("schema_version") == 2 and release.get("evaluation_dataset_sha256") != evaluation.dataset_sha256)):
+            raise HTTPException(409, "Signed release does not bind the current evaluation report and dataset")
     artifact_path(model)
     try:
         if not model_evaluation_storage.verify(evaluation.id, evaluation.dataset_sha256, evaluation.dataset_storage_path):
@@ -117,6 +134,7 @@ def has_current_approval(db: Session, model: UploadedModel, evaluation: Uploaded
         and model.approved_by is not None
         and model.approved_by != model.uploaded_by
         and model.approved_by != model.imported_by
+        and model.approved_by != evaluation.evaluated_by
         and model.approval_digest == approval_digest(model, evaluation)
     )
 
@@ -184,13 +202,31 @@ def _activation_scope(model: UploadedModel) -> str:
     if artifact_format == "gee_config_release":
         return f"gee_config_release:{metadata.get('model_key') or model.name}"
     if artifact_format == "gee_saved_ensemble":
-        parts = (metadata.get("target_dataset"), metadata.get("target_pool"),
-                 metadata.get("reference_year"), metadata.get("region"))
+        parts = (metadata.get("target_dataset") or metadata.get("target_dataset_key"), metadata.get("target_pool"),
+                 metadata.get("reference_year"), metadata.get("region") or metadata.get("training_domain") or metadata.get("training_bbox"))
         scope = ":".join(str(part) for part in parts if part not in (None, ""))
         return f"gee_saved_ensemble:{scope or model.name}"
     # Individually named ONNX models may serve different targets concurrently;
     # the separate default pointer chooses the model for generic inference.
     return f"{artifact_format or 'unknown'}:{model.name}"
+
+
+def _activation_scopes_overlap(first: UploadedModel, second: UploadedModel) -> bool:
+    if _activation_scope(first) != _activation_scope(second):
+        return False
+    if (first.metadata_json or {}).get("format") != "gee_saved_ensemble":
+        return True
+    first_contract = (first.metadata_json or {}).get("inference_contract")
+    second_contract = (second.metadata_json or {}).get("inference_contract")
+    first_years = first_contract.get("analysis_years") if isinstance(first_contract, dict) else None
+    second_years = second_contract.get("analysis_years") if isinstance(second_contract, dict) else None
+    # An old or malformed record has unknown scope, so conservatively treat it
+    # as overlapping. Valid releases have explicit integer years.
+    if (not isinstance(first_years, list) or not first_years
+            or not isinstance(second_years, list) or not second_years
+            or any(type(year) is not int for year in first_years + second_years)):
+        return True
+    return bool(set(first_years) & set(second_years))
 
 
 def activate(db: Session, model: UploadedModel, actor_id: int) -> UploadedModel:
@@ -202,7 +238,6 @@ def activate(db: Session, model: UploadedModel, actor_id: int) -> UploadedModel:
                         .execution_options(populate_existing=True)).scalar_one_or_none()
     if locked is None:
         raise HTTPException(404, "Model not found")
-    scope = _activation_scope(locked)
     if (locked.lifecycle_state != "approved" or locked.approved_by is None
             or locked.approved_by in {locked.uploaded_by, locked.imported_by}):
         raise HTTPException(409, "Independent approval of the current model version is required")
@@ -215,12 +250,12 @@ def activate(db: Session, model: UploadedModel, actor_id: int) -> UploadedModel:
         raise HTTPException(409, "Trusted signed release manifest verification failed")
     if not has_current_approval(db, locked, evaluation):
         raise HTTPException(409, "Review evidence no longer matches this model version")
-    if actor_id in {locked.uploaded_by, locked.imported_by, locked.approved_by}:
+    if actor_id in {locked.uploaded_by, locked.imported_by, locked.approved_by, evaluation.evaluated_by}:
         raise HTTPException(409, detail={"code": "separation_of_duties", "message": "Uploader, importer or reviewer cannot activate this model"})
 
     siblings = db.execute(select(UploadedModel).where(UploadedModel.model_type == locked.model_type).with_for_update()).scalars().all()
     for sibling in siblings:
-        if sibling.id != locked.id and sibling.lifecycle_state == "active" and _activation_scope(sibling) == scope:
+        if sibling.id != locked.id and sibling.lifecycle_state == "active" and _activation_scopes_overlap(sibling, locked):
             sibling.lifecycle_state, sibling.is_active, sibling.is_default = "approved", False, False
     locked.lifecycle_state, locked.is_active = "active", True
     locked.is_default = False

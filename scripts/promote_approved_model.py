@@ -72,15 +72,19 @@ def promote(model_id: int, operator_id: int) -> Path:
             raise ValueError("Current evaluation and independent approval evidence are required")
 
         source = artifact_path(model).resolve()
-        if not source.is_relative_to(staging_root) or source.suffix.lower() != ".onnx":
-            raise ValueError("Only staged ONNX artifacts can be promoted by this command")
+        artifact_format = (model.metadata_json or {}).get("format")
+        ensemble = artifact_format == "gee_saved_ensemble"
+        if not source.is_relative_to(staging_root) or artifact_format not in {"onnx", "gee_saved_ensemble"}:
+            raise ValueError("Only validated staged ONNX/ensemble artifacts can be promoted")
         if _sha256(source) != model.artifact_sha256:
             raise ValueError("Staged artifact SHA-256 no longer matches the reviewed version")
 
         safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", model.name).strip("._-")[:180]
         if not safe_name:
             raise ValueError("Model name cannot be converted to a safe release filename")
-        target = release_root / f"{safe_name}_{model.artifact_sha256[:16]}.onnx"
+        target = release_root / (source.name if ensemble else f"{safe_name}_{model.artifact_sha256[:16]}.onnx")
+        if ensemble and model.artifact_sha256[:16] not in source.name:
+            raise ValueError("Staged ensemble filename must contain its content hash")
         if target.exists():
             if target.is_symlink() or not target.is_file() or _sha256(target) != model.artifact_sha256:
                 raise ValueError("A different artifact already occupies the immutable release filename")
@@ -96,9 +100,9 @@ def promote(model_id: int, operator_id: int) -> Path:
             finally:
                 temporary.unlink(missing_ok=True)
 
-        _write_release_sidecar(target.with_suffix(".json"), {
+        _write_release_sidecar(Path(f"{target}.metadata.json") if ensemble else target.with_suffix(".json"), {
             **(model.metadata_json or {}),
-            "format": "onnx",
+            "format": artifact_format,
             "artifact_sha256": model.artifact_sha256,
         })
         _write_release_sidecar(Path(f"{target}.manifest.json"), model.release_manifest)

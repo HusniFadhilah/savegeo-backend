@@ -124,7 +124,7 @@ def _geometry(aoi):
     return ee.Geometry.Rectangle(coords)
 
 
-def _landsat_predictors(region, year, fill_gaps=False):
+def _landsat_predictors(region, year, fill_gaps=False, *, include_landsat9=True):
     # Changing mask bits, collection choice or compositing here requires bumping
     # carbon_annual_store.ANNUAL_ALGORITHM_VERSION.
     older = year < 2013
@@ -144,7 +144,7 @@ def _landsat_predictors(region, year, fill_gaps=False):
             )
         else:
             collection = ee.ImageCollection("LANDSAT/LC08/C02/T1_L2")
-            if end_year > 2021:
+            if include_landsat9 and end_year > 2021:
                 collection = collection.merge(ee.ImageCollection("LANDSAT/LC09/C02/T1_L2"))
         return collection.filterBounds(region).filterDate(f"{start_year}-01-01", f"{end_year}-01-01")
 
@@ -243,7 +243,10 @@ def _random_forest(reference, roi, meta, model, analysis_year, *, allow_large=Fa
             raise AnalysisError(
                 "Piksel referensi/kovariat valid terlalu sedikit untuk kalibrasi RF dan spatial holdout. Pilih AOI daratan lebih luas atau mode referensi.",
                 422,
-                extra={"code": "insufficient_reference_training_samples"},
+                extra={"code": "insufficient_reference_training_samples", "training_samples": counts["training"],
+                       "validation_samples": counts["validation"], "minimum_training": 60, "minimum_validation": 20,
+                       "reference_year": reference_year, "reference_id": meta.get("gee_id"),
+                       "sample_scale_m": sample_scale},
             )
     classifier = ee.Classifier.smileRandomForest(numberOfTrees=60, minLeafPopulation=5, bagFraction=0.7, seed=42).setOutputMode("REGRESSION").train(train, "agb", feature_names)
     predicted = prediction_predictors.classify(classifier, "agb").max(0)
@@ -349,6 +352,8 @@ def build_pool_export_image(db, data, roi):
     reference = load_carbon_reference_ee(key, year)
     model = None if data.get("reference_only") else get_builtin_carbon_model(data.get("model_name"), db=db)
     if not model:
+        if data.get("model_name") and not data.get("reference_only"):
+            raise AnalysisError("Model yang diminta belum memiliki rilis aktif yang dapat diverifikasi.", 409)
         return reference
     if key not in model["metadata_json"]["compatible_reference_datasets"]:
         raise AnalysisError("Model ekspor tidak kompatibel dengan dataset pool.", 422)
@@ -357,8 +362,6 @@ def build_pool_export_image(db, data, roi):
         from app.services.carbon_saved_models import saved_model_image
 
         image, _ = saved_model_image(roi, model, meta, analysis_year=int(data["year"]))
-        if key not in {"TROPICAL_LITTER_REFERENCE", "TROPICAL_DEADWOOD_REFERENCE"}:
-            image = image.updateMask(reference.mask())
         return image
     if method == "soil_stock_integration":
         return soilgrids_stock_image(meta["depth_cm"], ee)
@@ -383,6 +386,8 @@ def analyze_carbon_pool(db, data):
     calculation_roi = roi if clipped else roi.bounds(maxError=1)
     defaults = config_service.get_analysis_defaults(db)
     model = get_builtin_carbon_model(data.get("model_name"), db=db) if not data.get("reference_only") and not data.get("load_only") else None
+    if data.get("model_name") and not model and not (data.get("reference_only") or data.get("load_only")):
+        raise AnalysisError("Model yang diminta belum memiliki rilis aktif yang dapat diverifikasi.", 409)
     from app.registries.carbon_dataset_registry import CARBON_EXTERNAL_REGISTRY, CARBON_ARCGIS_REGISTRY
 
     external = key in CARBON_EXTERNAL_REGISTRY or key in CARBON_ARCGIS_REGISTRY
@@ -441,8 +446,6 @@ def analyze_carbon_pool(db, data):
 
             try:
                 image, extras = saved_model_image(calculation_roi, model, meta, analysis_year=analysis_year)
-                if reference is not None and key not in {"TROPICAL_LITTER_REFERENCE", "TROPICAL_DEADWOOD_REFERENCE"}:
-                    image = image.updateMask(reference.mask())
             except AnalysisError as exc:
                 artifact_errors = {
                     "saved_model_artifact_unavailable",

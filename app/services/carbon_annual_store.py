@@ -11,7 +11,7 @@ logger = logging.getLogger(__name__)
 
 # Bump when predictor compositing or the map mask changes; otherwise annual
 # summaries computed with the older raster coverage would be reused.
-ANNUAL_ALGORITHM_VERSION = "landsat-annual-gap-fill-tree-mask-v3"
+ANNUAL_ALGORITHM_VERSION = "landsat-annual-signed-feature-grid-v4"
 
 
 def _canonical_aoi_identity(aoi):
@@ -48,6 +48,8 @@ def estimate_identity(data, model, analysis_year, reference_year, scale, today=N
         "observed_through": observed_through.isoformat(), "aoi": aoi_checksum,
         "dataset": data["reference_dataset"], "model": model["name"],
         "version": model.get("version"), "metadata": model["metadata_json"],
+        "artifact_sha256": model.get("artifact_sha256"), "approval_digest": model.get("approval_digest"),
+        "release_manifest_sha256": model.get("release_manifest_sha256"),
         "scale": scale, "clipped": bool(data.get("clip_to_aoi", True)),
         "algorithm": ANNUAL_ALGORITHM_VERSION + (
             "-detritus-land-sampling-v1" if data["reference_dataset"] in {

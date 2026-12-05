@@ -106,12 +106,14 @@ def run_field_prediction(db: Session, run_id: str, worker_id: str) -> None:
     roi = collection.geometry().bounds(maxError=100)
     analysis_year = int(parameters["analysis_year"])
     model_spec = {"name": model.name, "version": model.version, "algorithm": model.algorithm,
-                  "description": model.description, "metadata_json": metadata}
+                  "description": model.description, "metadata_json": metadata,
+                  "artifact_sha256": model.artifact_sha256}
     reference_year = int(metadata.get("reference_year") or metadata.get("covariate_year") or 2010)
     prediction_image, model_details = __import__(
         "app.services.carbon_saved_models", fromlist=["saved_model_image"]
-    ).saved_model_image(roi, model_spec, {"year": reference_year, "selection_year": reference_year}, analysis_year=analysis_year)
-    map_scale = max(1, int(model_details.get("map_resolution_m") or 30))
+    ).saved_model_image(roi, model_spec, {"year": reference_year, "selection_year": reference_year,
+        "target_pool": metadata.get("target_pool"), "unit": metadata.get("target_unit")}, analysis_year=analysis_year)
+    map_scale = max(1, int(model_details.get("reference_support_m") or model_details.get("map_resolution_m") or 30))
     sampled = prediction_image.rename("prediction").reduceRegions(
         collection=collection, reducer=ee.Reducer.mean(), scale=map_scale, tileScale=4,
     ).getInfo()
