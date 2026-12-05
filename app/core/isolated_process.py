@@ -8,13 +8,19 @@ import subprocess
 import sys
 import tempfile
 from threading import BoundedSemaphore
+from typing import Any
 
 _slots = BoundedSemaphore(2)
 _root = Path(__file__).resolve().parents[2]
 
 
 def run_isolated(kind: str, payload: dict, *, timeout: float = 120, memory_mib: int = 4096,
-                 max_output_bytes: int = 65536) -> dict:
+                 max_output_bytes: int = 65536, raw: bool = False) -> Any:
+    """Run one native workload; ``raw=True`` returns the result JSON as bytes, unparsed.
+
+    Large results (a converted shapefile can be several MB of GeoJSON) are then streamed to the
+    client as the subprocess wrote them, so the API process neither parses nor re-encodes them.
+    """
     if kind not in {"onnx-inspect", "onnx-predict", "cog", "shapefile"}:
         raise ValueError("Unsupported isolated workload")
     max_output_bytes = max(1024, min(int(max_output_bytes), 16 * 1024 * 1024))
@@ -41,6 +47,8 @@ def run_isolated(kind: str, payload: dict, *, timeout: float = 120, memory_mib: 
                 raise ValueError("Native processing exceeded the time budget") from exc
             if process.returncode or not output.is_file() or output.stat().st_size > max_output_bytes:
                 raise ValueError("Native processing failed or exceeded its resource budget")
+            if raw:
+                return output.read_bytes()
             return json.loads(output.read_text(encoding="utf-8"))
     finally:
         _slots.release()
