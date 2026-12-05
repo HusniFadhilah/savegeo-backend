@@ -76,6 +76,7 @@ DOMAIN_ERROR_CODES: frozenset[str] = frozenset(
         "missing_component",
         "model_not_active",
         "model_not_approved",
+        "model_release_invalid",
         "package_hash_mismatch",
         "package_missing_or_too_large",
         "password_reset_email_unavailable",
