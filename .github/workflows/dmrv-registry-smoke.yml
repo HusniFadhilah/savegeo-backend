@@ -1,4 +1,4 @@
-name: dMRV production registry smoke test
+name: Temporary read-only carbon model audit (do not merge)
 
 on:
   workflow_dispatch:
@@ -85,7 +85,7 @@ jobs:
           printf '%s\n' "$DEPLOY_SSH_PRIVATE_KEY" > "$RUNNER_TEMP/deploy_key"
           ssh-keygen -y -f "$RUNNER_TEMP/deploy_key" > /dev/null
 
-      - name: Fetch one public registry project without writing to SaveGeo
+      - name: Inspect carbon model registry on the specified LEN server
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
@@ -93,32 +93,47 @@ jobs:
           BACKEND_REMOTE_DIR: ${{ secrets.BACKEND_REMOTE_DIR }}
         run: |
           set -euo pipefail
+          if [[ "$DEPLOY_HOST" != '192.168.17.55' || "$DEPLOY_SSH_PORT" != '6970' || "$DEPLOY_USER" != 'ubuntu' ]]; then
+            echo '::error::Configured deployment target differs from the LEN server supplied by the owner.'
+            exit 1
+          fi
           cat > "$RUNNER_TEMP/dmrv-registry-smoke.py" <<'PY'
-          from app.services.dmrv import registry_connector
-          from app.services.dmrv.errors import DmrvError
+          import json
+          from sqlalchemy import text
+          from app.core.config import get_settings
+          from app.db.models.uploaded_model import UploadedModel
+          from app.db.session import SessionLocal
+          from app.services.model_catalog_service import list_carbon_models
 
-          config = registry_connector.status()
-          if not config["configured"]:
-              print("::error::dMRV registry smoke failed: production connector is not configured.")
-              raise SystemExit(1)
-          if config["provider"] != "verra_gateway":
-              print("::error::dMRV registry smoke failed: no approved public fixture exists for the configured provider.")
-              raise SystemExit(1)
-
-          try:
-              result = registry_connector.fetch("Verra Registry", "674")
-          except DmrvError as exc:
-              print(f"::error::dMRV registry smoke failed: {exc.code}")
-              raise SystemExit(1) from None
-          except Exception as exc:
-              print(f"::error::dMRV registry smoke failed: {type(exc).__name__}")
-              raise SystemExit(1) from None
-
-          print(
-              "dMRV registry smoke passed: "
-              f"provider=verra_gateway; rows={len(result.rows)}; "
-              "read_only=true; savegeo_database_writes=0"
-          )
+          settings = get_settings()
+          trust = json.loads(getattr(settings, "model_release_public_keys_json", "{}") or "{}")
+          with SessionLocal() as db:
+              db.execute(text("SET TRANSACTION READ ONLY"))
+              rows = db.query(UploadedModel).filter_by(model_type="carbon").all()
+              selected = {}
+              for row in rows:
+                  meta = row.metadata_json or {}
+                  identity = " ".join(str(x or "") for x in (row.name, row.display_name, meta.get("target_dataset_key"))).lower()
+                  category = next((category for category, terms in (("GEDI_L4A", ("gedi_l4a", "gedi l4a")),
+                      ("GEDI_L4D", ("gedi_l4d", "gedi l4d")), ("ESA_CCI", ("esa_cci", "esa cci")),
+                      ("CTREES", ("ctrees",))) if any(term in identity for term in terms)), None)
+                  if category is None:
+                      continue
+                  counts = selected.setdefault(category, {"total": 0, "active": 0, "active_signed": 0})
+                  counts["total"] += 1
+                  counts["active"] += int(bool(row.is_active and row.lifecycle_state == "active"))
+                  counts["active_signed"] += int(bool(row.is_active and row.lifecycle_state == "active" and row.release_signature_verified))
+              catalog = list_carbon_models(db)
+              visible = {"gedi": 0, "esa_cci": 0, "ctrees": 0, "preliminary": 0}
+              for item in catalog:
+                  name = str(item.get("name", "")).lower()
+                  for category in ("gedi", "esa_cci", "ctrees"):
+                      if category in name:
+                          visible[category] += 1
+                          visible["preliminary"] += int(bool((item.get("metadata_json") or {}).get("preliminary")))
+                          break
+              print(json.dumps({"read_only": True, "owner_key_configured": "owner-device-b45ad22ed619" in trust,
+                                "registry": selected, "visible_catalog": visible}, default=str))
           PY
           ssh -T -o BatchMode=yes -o IdentitiesOnly=yes \
             -i "$RUNNER_TEMP/deploy_key" \
