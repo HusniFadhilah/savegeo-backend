@@ -38,6 +38,10 @@ jobs:
             printf 'Missing production GitHub Secrets: %s\n' "${missing[*]}" >&2
             exit 1
           fi
+          if [[ "$DEPLOY_HOST" != '192.168.17.55' || "$DEPLOY_SSH_PORT" != '6970' || "$DEPLOY_USER" != 'ubuntu' ]]; then
+            echo '::error::Configured deployment target differs from the LEN server supplied by the owner.'
+            exit 1
+          fi
           [[ "$DEPLOY_SSH_PORT" =~ ^[0-9]+$ ]] && (( DEPLOY_SSH_PORT > 0 && DEPLOY_SSH_PORT < 65536 ))
           [[ "$BACKEND_REMOTE_DIR" =~ ^/[A-Za-z0-9_./-]+$ ]] && [[ "$BACKEND_REMOTE_DIR" != *..* ]]
           printf '%s' "$VPN_CONFIG_B64" | base64 --decode > "$RUNNER_TEMP/vpn-config-check.ovpn"
