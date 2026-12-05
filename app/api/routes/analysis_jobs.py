@@ -811,8 +811,11 @@ def _create_analysis_job_sync(request: Request, data: dict[str, Any], viewer: Ap
     if job_type in _CARBON_CACHEABLE_TYPES and payload.get("model_name"):
         uploaded = db.query(UploadedModel).filter_by(name=payload["model_name"], model_type="carbon").first()
         if uploaded is not None:
-            from app.repositories.uploaded_model_repo import get_active_model_path
-            if get_active_model_path(db, "carbon", uploaded.name) is None:
+            # _model_pin_for_job verifies lifecycle, current approval and the
+            # artifact using its format-specific verifier. The ONNX resolver
+            # cannot validate a GEE ensemble and would reject it incorrectly.
+            if (model_pin is None or model_pin.get("name") != uploaded.name
+                    or model_pin.get("format") not in {"onnx", "gee_saved_ensemble"}):
                 raise HTTPException(409, detail={"code": "model_not_approved", "message": "Model belum memiliki evaluasi, approval, dan artefak aktif yang valid."})
 
     # Pure local/reference jobs do not need an Earth Engine session. Keep the
