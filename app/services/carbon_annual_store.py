@@ -55,7 +55,8 @@ def estimate_identity(data, model, analysis_year, reference_year, scale, today=N
             "-detritus-land-sampling-v1" if data["reference_dataset"] in {
                 "TROPICAL_LITTER_REFERENCE", "TROPICAL_DEADWOOD_REFERENCE"
             } else ""
-        ),
+        ) + ("-l4a-footprint-sampling-v1" if data["reference_dataset"] == "GEDI_L4A_MONTHLY"
+             and model["metadata_json"].get("training_mode") == "reference_raster" else ""),
     }
     key = hashlib.sha256(json.dumps(identity, sort_keys=True, default=str).encode()).hexdigest()
     return key, aoi_checksum, observed_through

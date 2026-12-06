@@ -21,6 +21,35 @@ def test_gedi_l4a_training_uses_native_footprint_scale():
     assert carbon_pool_service._training_sample_scale({"gee_id": "LARSE/GEDI/GEDI04_D_002", "resolution": 30}) == 300
 
 
+def test_gedi_l4a_samples_valid_footprints_instead_of_random_area():
+    reference, predictors, block, region = (MagicMock() for _ in range(4))
+    with patch.object(carbon_pool_service, "ee"):
+        result = carbon_pool_service._sample_training_reference(
+            reference, predictors, block, region, 25, 1600,
+            {"gee_id": "LARSE/GEDI/GEDI04_A_002_MONTHLY"},
+        )
+    stack = reference.addBands.return_value.addBands.return_value
+    stratified = stack.addBands.return_value.stratifiedSample
+    stratified.assert_called_once_with(
+        numPoints=1600, classBand="sampling_class", region=region, scale=25,
+        seed=42, geometries=False, tileScale=4, dropNulls=True,
+    )
+    assert result is stratified.return_value
+    stack.sample.assert_not_called()
+
+
+def test_other_references_keep_random_sampling():
+    reference, predictors, block, region = (MagicMock() for _ in range(4))
+    carbon_pool_service._sample_training_reference(
+        reference, predictors, block, region, 300, 1600, {"gee_id": "other"},
+    )
+    stack = reference.addBands.return_value.addBands.return_value
+    stack.sample.assert_called_once_with(
+        region=region, scale=300, numPixels=1600, seed=42, geometries=False, tileScale=4,
+    )
+    stack.addBands.assert_not_called()
+
+
 def test_agb_rf_supports_large_aoi_while_other_regional_rf_limits_remain():
     assert not carbon_pool_service._rf_large_aoi_is_restricted(
         200_000, allow_large=False, target_pool="aboveground_biomass_carbon"

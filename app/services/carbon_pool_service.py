@@ -193,6 +193,19 @@ def _training_sample_scale(meta):
     return max(300, native_scale)
 
 
+def _sample_training_reference(reference, predictors, block, region, scale, count, meta):
+    stack = reference.addBands(predictors).addBands(block)
+    if meta.get("gee_id") == "LARSE/GEDI/GEDI04_A_002_MONTHLY":
+        # Random sampling across the entire region drops nearly all points
+        # after masking because GEDI L4A consists of sparse footprints.
+        valid_class = reference.mask().reduce(ee.Reducer.min()).rename("sampling_class").toByte()
+        return stack.addBands(valid_class).stratifiedSample(
+            numPoints=count, classBand="sampling_class", region=region, scale=scale,
+            seed=42, geometries=False, tileScale=4, dropNulls=True,
+        )
+    return stack.sample(region=region, scale=scale, numPixels=count, seed=42, geometries=False, tileScale=4)
+
+
 def _mask_pool_prediction(predicted, *, is_detritus, roi, analysis_year):
     """Mask by usable inputs, not sparse training-reference footprints."""
     if is_detritus:
@@ -230,7 +243,7 @@ def _random_forest(reference, roi, meta, model, analysis_year, *, allow_large=Fa
     # oversample candidates, while preserving the independent spatial holdout.
     sample_count, use_land_geometry = _training_sample_plan(is_detritus, area, sample_count)
     sample_region = roi if use_land_geometry else region
-    samples = reference.addBands(training_predictors).addBands(block).sample(region=sample_region, scale=sample_scale, numPixels=sample_count, seed=42, geometries=False, tileScale=4)
+    samples = _sample_training_reference(reference, training_predictors, block, sample_region, sample_scale, sample_count, meta)
     train = samples.filter(ee.Filter.neq("holdout", 0))
     valid = samples.filter(ee.Filter.eq("holdout", 0))
     cached_metrics = (cached_model_info or {}).get("validation_metrics")
