@@ -42,7 +42,7 @@ RUN python -m venv /opt/samgeo \
        torch==2.13.0 torchvision==0.28.0 \
        --index-url https://download.pytorch.org/whl/cpu \
     && /opt/samgeo/bin/python -m pip install --no-cache-dir \
-       "Pillow>=13.0.0" "filelock>=4.2.1" "hydra-core>=1.3.8" segment-geospatial==1.4.2 transformers==5.19.0 \
+       "Pillow>=13.0.0" "filelock>=4.3.0" "hydra-core>=1.3.8" segment-geospatial==1.4.2 transformers==5.19.0 \
     && /opt/samgeo/bin/python -m pip uninstall -y pip setuptools
 
 # Granite/TerraTorch has a newer NumPy and geospatial stack than the API.
@@ -57,7 +57,7 @@ RUN python -m venv /opt/granite \
        --index-url https://download.pytorch.org/whl/cpu \
        torch==2.13.0 torchvision==0.28.0 \
     && /opt/granite/bin/python -m pip install --no-cache-dir \
-       numpy==2.5.5 terratorch==1.2.13 "lightning>=2.6.6" "filelock>=4.2.1" "hydra-core>=1.3.8" \
+       numpy==2.5.5 terratorch==1.2.13 "lightning>=2.6.6" "filelock>=4.3.0" "hydra-core>=1.3.8" \
        "fsspec>=2026.6.0" "geopandas>=1.1.2" \
     && /opt/granite/bin/python -m pip uninstall -y pip setuptools
 RUN /opt/granite/bin/python -c "import numpy; from terratorch.cli_tools import LightningInferenceModel; import torch, torchvision; print(numpy.__version__, torch.__version__, torchvision.__version__)"
