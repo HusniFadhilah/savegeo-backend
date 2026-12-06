@@ -151,7 +151,12 @@ def carbon_extensions_catalog():
 def carbon_productivity_years():
     from app.services.carbon_extensions import productivity_years, MODIS_URL
 
-    return {"years": productivity_years(), "source": MODIS_URL}
+    try:
+        years = productivity_years()
+    except (ee.EEException, requests.RequestException, ConnectionError, TimeoutError) as exc:
+        logger.warning("MODIS productivity years unavailable (%s)", type(exc).__name__)
+        raise HTTPException(status_code=503, detail=UPSTREAM_CONNECTION_ERROR) from exc
+    return {"years": years, "source": MODIS_URL}
 
 
 @router.get("/carbon/extensions/blue-carbon/catalog", dependencies=[Depends(get_current_app_viewer)])
