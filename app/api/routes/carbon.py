@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 
 import ee
+import httplib2
 import requests
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
@@ -153,7 +154,7 @@ def carbon_productivity_years():
 
     try:
         years = productivity_years()
-    except (ee.EEException, requests.RequestException, ConnectionError, TimeoutError) as exc:
+    except (ee.EEException, httplib2.HttpLib2Error, requests.RequestException, OSError) as exc:
         logger.warning("MODIS productivity years unavailable (%s)", type(exc).__name__)
         raise HTTPException(status_code=503, detail=UPSTREAM_CONNECTION_ERROR) from exc
     return {"years": years, "source": MODIS_URL}

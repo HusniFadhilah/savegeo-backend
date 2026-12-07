@@ -2,6 +2,7 @@
 from types import SimpleNamespace
 
 import ee
+import httplib2
 import pytest
 import requests
 from fastapi import FastAPI
@@ -43,6 +44,7 @@ def test_requires_initialized_earth_engine():
         requests.ConnectionError("network down"),
         requests.Timeout("slow"),
         ee.EEException("Earth Engine unreachable"),
+        httplib2.HttpLib2Error("Bounded Earth Engine HTTPS request failed"),  # raised by pinned_provider_transport
         ConnectionError("reset by peer"),
     ],
     ids=lambda error: type(error).__name__,
