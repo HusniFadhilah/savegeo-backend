@@ -55,6 +55,14 @@ from app.schemas.dmrv import (
 )
 from app.services.dmrv import field_data, monitoring, projects
 from app.services.dmrv import evidence as dmrv_evidence
+from app.services.dmrv import evidence_assembly
+from app.services.dmrv import estimate as dmrv_estimate
+from app.schemas.dmrv_estimate import StratifiedEstimateRequest
+from app.schemas.dmrv_vm0047 import BenchmarkRequest, RemovalRequest, StockChangeRequest
+from app.services.dmrv import allometry_library, benchmark as dmrv_benchmark, removals as dmrv_removals
+from app.services.dmrv import monitoring_report, stock_change as dmrv_stock_change
+from app.schemas.dmrv_gate import ModelGateRequest
+from app.services.dmrv import coordinate_qa, model_gate
 from app.services.dmrv import submissions as dmrv_submissions
 from app.services.dmrv.accounting import calculate_arr_illustrative_fixture
 from app.services.dmrv.authz import Principal, ROLE_ACTIONS, authorize
@@ -450,6 +458,146 @@ def _evidence_out(row: DmrvEvidencePackage) -> EvidencePackageOut:
         readiness=row.readiness,
         created_by=row.created_by,
         created_at=row.created_at,
+    )
+
+
+@router.get("/projects/{project_id}/evidence-assemblies/preview")
+def preview_evidence_assembly(
+    project_id: str,
+    viewer: User | AdminUser = Depends(get_current_app_viewer),
+    db: Session = Depends(get_db),
+):
+    """Which of the eight evidence components the current records would provide. Writes nothing."""
+    return evidence_assembly.preview(db, project_id=project_id, principal=_principal(viewer))
+
+
+@router.post("/projects/{project_id}/evidence-assemblies")
+def create_evidence_assembly(
+    project_id: str,
+    request: Request,
+    response: Response,
+    viewer: User | AdminUser = Depends(get_current_app_viewer),
+    db: Session = Depends(get_db),
+):
+    """Freeze the current records into an immutable ``evidence_assembly`` snapshot.
+
+    Content-addressed: assembling an unchanged state returns the same snapshot (200); a new state creates one (201).
+    The returned ``snapshot_id`` is what ``POST /evidence-packages`` takes.
+    """
+    snapshot, created = evidence_assembly.assemble(
+        db, project_id=project_id, principal=_principal(viewer), request_id=_request_id(request),
+    )
+    response.status_code = 201 if created else 200
+    summary = snapshot.outputs["assembly_summary"]
+    return {
+        "snapshot_id": snapshot.id, "snapshot_hash": snapshot.snapshot_hash, "kind": snapshot.kind,
+        "reused": not created, "components": evidence_assembly.summarize(snapshot.outputs), **summary,
+    }
+
+
+@router.post("/projects/{project_id}/estimates/stratified")
+def create_stratified_estimate(
+    project_id: str,
+    payload: StratifiedEstimateRequest,
+    request: Request,
+    response: Response,
+    viewer: User | AdminUser = Depends(get_current_app_viewer),
+    db: Session = Depends(get_db),
+):
+    """Stratified carbon-density and stock estimate with a confidence interval, frozen as a snapshot.
+
+    Content-addressed: identical inputs return the same snapshot (200), new inputs create one (201).
+    A stratum with fewer than two usable plots, an unknown plot, or strata areas that disagree with
+    the boundary yield ``status = blocked`` with reasons and no number.
+    """
+    snapshot, created = dmrv_estimate.estimate(
+        db, project_id=project_id, principal=_principal(viewer), request=payload, request_id=_request_id(request),
+    )
+    response.status_code = 201 if created else 200
+    return {
+        "snapshot_id": snapshot.id, "snapshot_hash": snapshot.snapshot_hash, "kind": snapshot.kind,
+        "reused": not created, "inputs": snapshot.inputs, **snapshot.outputs,
+    }
+
+
+def _snapshot_body(snapshot, created: bool, response: Response) -> dict:
+    response.status_code = 201 if created else 200
+    return {
+        "snapshot_id": snapshot.id, "snapshot_hash": snapshot.snapshot_hash, "kind": snapshot.kind,
+        "reused": not created, "inputs": snapshot.inputs, **snapshot.outputs,
+    }
+
+
+@router.get("/allometry-library")
+def list_allometry_library(viewer: User | AdminUser = Depends(get_current_app_viewer)):
+    """Equations checked against their publication. Listing one is not a recommendation to use it."""
+    return {"equations": allometry_library.listing()}
+
+
+@router.post("/projects/{project_id}/estimates/stock-change")
+def create_stock_change(
+    project_id: str, payload: StockChangeRequest, request: Request, response: Response,
+    viewer: User | AdminUser = Depends(get_current_app_viewer), db: Session = Depends(get_db),
+):
+    """Stock change and uncertainty deduction between two periods (VM0047 v1.1 Eq. 1, 3, 4, 28)."""
+    snapshot, created = dmrv_stock_change.run(
+        db, project_id=project_id, principal=_principal(viewer), request=payload, request_id=_request_id(request))
+    return _snapshot_body(snapshot, created, response)
+
+
+@router.post("/projects/{project_id}/performance-benchmarks")
+def create_performance_benchmark(
+    project_id: str, payload: BenchmarkRequest, request: Request, response: Response,
+    viewer: User | AdminUser = Depends(get_current_app_viewer), db: Session = Depends(get_db),
+):
+    """Dynamic performance benchmark from supplied stocking-index series (VM0047 v1.1 Appendix 1)."""
+    snapshot, created = dmrv_benchmark.run(
+        db, project_id=project_id, principal=_principal(viewer), request=payload, request_id=_request_id(request))
+    return _snapshot_body(snapshot, created, response)
+
+
+@router.post("/projects/{project_id}/estimates/removals")
+def create_removal_estimate(
+    project_id: str, payload: RemovalRequest, request: Request, response: Response,
+    viewer: User | AdminUser = Depends(get_current_app_viewer), db: Session = Depends(get_db),
+):
+    """Removals before buffer and verification (VM0047 v1.1 Eq. 32, 34) from two frozen snapshots."""
+    snapshot, created = dmrv_removals.run(
+        db, project_id=project_id, principal=_principal(viewer), request=payload, request_id=_request_id(request))
+    return _snapshot_body(snapshot, created, response)
+
+
+@router.get("/projects/{project_id}/plot-coordinate-qa")
+def get_plot_coordinate_qa(
+    project_id: str, tolerance_m: float = Query(default=coordinate_qa.DEFAULT_TOLERANCE_M, ge=0, le=500),
+    viewer: User | AdminUser = Depends(get_current_app_viewer), db: Session = Depends(get_db),
+):
+    """Coordinate problems of every plot against the latest boundary. Writes and corrects nothing."""
+    return coordinate_qa.report(db, project_id=project_id, principal=_principal(viewer), tolerance_m=tolerance_m)
+
+
+@router.post("/projects/{project_id}/model-gates")
+def create_model_gate(
+    project_id: str, payload: ModelGateRequest, request: Request, response: Response,
+    viewer: User | AdminUser = Depends(get_current_app_viewer), db: Session = Depends(get_db),
+):
+    """Compare a model's predictions with the plots of a frozen estimate; screening use only if it passes."""
+    snapshot, created = model_gate.run(
+        db, project_id=project_id, principal=_principal(viewer), request=payload, request_id=_request_id(request))
+    return _snapshot_body(snapshot, created, response)
+
+
+@router.get("/projects/{project_id}/monitoring-report")
+def get_monitoring_report(
+    project_id: str,
+    viewer: User | AdminUser = Depends(get_current_app_viewer), db: Session = Depends(get_db),
+):
+    """Draft monitoring report (Markdown) assembled from stored records and snapshots. Writes nothing."""
+    text = monitoring_report.build(db, project_id=project_id, principal=_principal(viewer))
+    return Response(
+        content=text,
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="savegeo-monitoring-report-{project_id[:36]}.md"'},
     )
 
 

@@ -52,6 +52,10 @@ def estimate_cost_micro_usd(
     over-reserve, but it cannot silently undercount the prompt as a tokenizer
     approximation can. Model prices are USD per million tokens.
     """
+    from app.core.ai_cost_models import is_known_zero_cost_model
+
+    if is_known_zero_cost_model(provider, model):
+        return 0
     if provider in _LOCAL_PROVIDERS and f"{provider}:{model}" not in pricing:
         return 0
     rate = pricing.get(f"{provider}:{model}")
@@ -102,16 +106,21 @@ def reserve_call(provider: str, model: str, request_payload: Any, *, max_output_
 
     Returns the reserved amount in micro-USD. A zero budget blocks billable
     providers before network access. Self-hosted providers do not consume the
-    hosted-provider budget. If spending is enabled, missing prices fail closed.
+    hosted-provider budget. Known zero-cost models also bypass the paid-call
+    budget. If spending is enabled, missing prices fail closed.
     """
     provider_key = provider.strip().lower()
     if provider_key in _LOCAL_PROVIDERS:
+        return 0
+    from app.core.ai_cost_models import is_known_zero_cost_model
+
+    if is_known_zero_cost_model(provider_key, model):
         return 0
     budget, pricing = load_budget_config()
     if budget == 0:
         raise AICostBudgetError(
             429,
-            "Panggilan AI berbayar dinonaktifkan sampai administrator menetapkan plafon biaya harian.",
+            "Model AI berbayar dinonaktifkan sampai administrator menetapkan plafon biaya harian; model gratis dan lokal tetap tersedia.",
             86400,
         )
     try:

@@ -3,6 +3,8 @@ from __future__ import annotations
 import pytest
 from fastapi import HTTPException
 from sqlalchemy import create_engine
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import sessionmaker
 from fastapi.testclient import TestClient
 from sqlalchemy.pool import StaticPool
@@ -18,8 +20,14 @@ from app.core.viewer_features import (
 )
 from app.db.models.role import Permission, Role, role_permissions
 from app.db.models.admin_user import AdminUser
+from app.db.models.audit_log import AuditLog
 from app.db.models.user import User
 from app.db.session import get_db
+
+
+@compiles(JSONB, "sqlite")
+def _jsonb_as_sqlite_json(_type, _compiler, **_kwargs):
+    return "JSON"
 
 
 def _admin(role_name: str, permissions: set[str], role_id: int = 1):
@@ -425,6 +433,7 @@ def test_narrow_viewer_manager_and_full_access_can_update_without_sensitive_acce
     Permission.__table__.create(engine)
     role_permissions.create(engine)
     AdminUser.__table__.create(engine)
+    AuditLog.__table__.create(engine)  # an admin change is refused when it cannot be recorded
     local_sessions = sessionmaker(bind=engine, autoflush=False, autocommit=False)
     with local_sessions() as db:
         viewer_manager = Permission(code="viewer_features.manage", description="manage Viewer feature config")

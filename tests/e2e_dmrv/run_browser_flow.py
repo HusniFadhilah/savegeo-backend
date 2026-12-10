@@ -46,7 +46,7 @@ def login(page, username):
     page.goto(f"{APP}/login", wait_until="networkidle")
     page.fill("#unified-username", username)
     page.fill("#unified-password", PASSWORD)
-    page.get_by_role("button", name="Login", exact=True).click()
+    page.get_by_role("button", name="Masuk", exact=True).click()
     page.wait_for_url(lambda url: "/login" not in url, timeout=30000)
 
 

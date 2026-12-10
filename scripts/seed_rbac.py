@@ -23,6 +23,7 @@ PERMISSIONS = [
     ("config.write", "Update system configuration"),
     ("model.read", "View uploaded models"),
     ("model.write", "Upload/update/delete models"),
+    ("model.approve", "Independently review and approve executable models"),
     ("calibration.read", "View carbon calibration datasets and runs"),
     ("calibration.write", "Create/update/run carbon calibration workflows"),
     ("credential.read", "View GEE credential metadata"),

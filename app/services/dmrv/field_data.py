@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 
 from app.db.models.dmrv_audit import DmrvIdempotencyKey
 from app.db.models.dmrv_field import ImportBatch, SurveyPlot, SurveyVisit, TreeMeasurement
+from app.services.dmrv import coordinate_qa
 from app.services.dmrv.audit import record_audit
 from app.services.dmrv.authz import Principal, authorize
 from app.services.dmrv.errors import DmrvError
@@ -160,6 +161,7 @@ def commit_import(
             visits: dict[tuple[str, Any], SurveyVisit] = {}
             tree_rows: list[dict[str, Any]] = []
             warned_plots: set[str] = set()
+            moved_plots: set[str] = set()
             for tree in accepted:
                 plot = plots.get(tree.plot_code)
                 if plot is None:
@@ -181,6 +183,17 @@ def commit_import(
                         ))
                     if plot.latitude is None and tree.latitude is not None:
                         plot.latitude, plot.longitude = tree.latitude, tree.longitude
+                if (plot.latitude is not None and plot.longitude is not None and tree.latitude is not None
+                        and tree.longitude is not None and tree.plot_code not in moved_plots):
+                    gap = coordinate_qa.distance_m(plot.latitude, plot.longitude, tree.latitude, tree.longitude)
+                    if gap > coordinate_qa.conflict_threshold_m(plot.area_m2):
+                        moved_plots.add(tree.plot_code)  # one flag per plot per import is enough to gate it
+                        tree.flags.append(coordinate_qa.CONFLICT_FLAG)
+                        issues.append(RowIssue(
+                            tree.row, "warning", coordinate_qa.CONFLICT_FLAG,
+                            f"Posisi baris ini berjarak {gap:.0f} m dari posisi tersimpan plot {tree.plot_code}; "
+                            "posisi lama dipertahankan dan plot ditahan pada estimasi sampai diputuskan.",
+                        ))
                 key = (tree.plot_code, tree.visit_date)
                 visit = visits.get(key)
                 if visit is None:

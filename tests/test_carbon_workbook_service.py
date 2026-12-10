@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import pytest
 from openpyxl import Workbook
 
 from app.services.carbon_workbook_service import (
@@ -47,6 +48,45 @@ def test_workbook_import_excludes_broken_sheet_and_keeps_provenance(tmp_path):
     assert "Sheet3" in result["audit"]["training_excluded_sheets"]
     assert result["records"][0]["agb_carbon_kg"] is not None
     assert result["records"][0]["plot_area_m2"] is None
+
+
+def _one_tree_workbook(path, *, biomass_formula, side_label, total_formula):
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "JEPARA"
+    sheet.append(["Biomassa Atas Permukaan"])
+    sheet.append(["No. Transek : T3"])
+    sheet.append(["Koordinat: 6°37'9.07\"S - 110°38'22.31\"E"])
+    sheet.append(["No.", "Jenis Pohon", "Keliling (cm)", "Diameter (cm)", "Tinggi (cm)", "Biomassa (kg)"])
+    # A side table beside the tree rows puts its "Karbon" header on a tree row.
+    sheet.append([1, "Pithecellobium dulce", 17, "=C5/PI()", 600, biomass_formula, None, None, side_label])
+    sheet.append([None, "Total Biomassa (kg)", None, None, None, "=SUM(F5:F5)"])
+    if total_formula:
+        sheet.append([None, "Karbon (kg)", None, None, None, total_formula])
+    workbook.save(path)
+    return parse_workbook(path, "test", 2026)["records"][0]
+
+
+@pytest.mark.parametrize("total_fraction", [0.47, 0.46])
+def test_wood_density_beside_a_carbon_header_is_not_the_carbon_fraction(tmp_path, total_fraction):
+    record = _one_tree_workbook(
+        tmp_path / "survey.xlsx",
+        biomass_formula="=0.11*0.6658*(D5^(2.62))",
+        side_label="Karbon (ton/ha)",
+        total_formula=f"=F6*{total_fraction}",
+    )
+    assert record["carbon_fraction"] == total_fraction
+    assert record["agb_carbon_kg"] == pytest.approx(record["agb_biomass_kg"] * total_fraction)
+
+
+def test_without_a_carbon_total_the_default_fraction_applies(tmp_path):
+    record = _one_tree_workbook(
+        tmp_path / "survey.xlsx",
+        biomass_formula="=0.11*0.45*(D5^2.62)",
+        side_label="Karbon (ton/ha)",
+        total_formula=None,
+    )
+    assert record["carbon_fraction"] == 0.47
 
 
 def test_dem_coverage_blocks_outside_plot_without_shifting_coordinates():

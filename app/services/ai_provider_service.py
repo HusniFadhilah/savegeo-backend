@@ -553,11 +553,15 @@ def validate_ai_config_update(updates: dict[str, Any], current: Callable[[str], 
                     "gemini": "gemini-2.5-flash-lite", "ollama": "llama3.2", "opencode": "",
                 }
                 missing = []
+                from app.core.ai_cost_models import is_known_zero_cost_model
+
                 for provider, model in required_pairs:
                     if not provider or provider in {"ollama", "opencode"}:
                         continue
                     selected_model = model or defaults.get(provider, "")
-                    if selected_model and f"{provider}:{selected_model}" not in effective_pricing:
+                    if (selected_model
+                            and not is_known_zero_cost_model(provider, selected_model)
+                            and f"{provider}:{selected_model}" not in effective_pricing):
                         missing.append(f"{provider}:{selected_model}")
                 if missing:
                     errors["ai.model_pricing_json"] = (

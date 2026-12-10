@@ -56,6 +56,7 @@ from app.services.analysis_preflight import assess_result_quality, preflight as 
 from app.services import analysis_queue
 from app.db.models.analysis_job import AnalysisJob
 from app.core.bounded_json import read_typed_json_object
+from app.core.pipeline_fingerprint import pipeline_fingerprint
 from app.schemas.analysis_jobs import AnalysisJobRequest
 
 router = APIRouter(tags=["analysis-jobs"])
@@ -391,6 +392,7 @@ def _carbon_cache_key(db: Session, job_type: str, payload: dict[str, Any], owner
             "owner": owner,
             "cache_schema": _CARBON_CACHE_SCHEMA,
             "application_version": get_product_version(),
+            "pipeline": pipeline_fingerprint(),
             "model": model_identity,
             "visualization": visualization_identity,
             "payload": payload,

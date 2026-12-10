@@ -33,7 +33,9 @@ def seal(key: str, plaintext: str) -> str:
     try:
         envelope = secret_encryption.encrypt(plaintext.encode("utf-8"), purpose=_purpose(key))
     except secret_encryption.SecretEncryptionError:
-        if get_settings().app_env in {"production", "staging"}:
+        # SMTP credentials must never fall back to plaintext, even in local or
+        # test deployments: they authorize password-reset delivery for accounts.
+        if key == "mail.password" or get_settings().app_env in {"production", "staging"}:
             raise
         return plaintext  # development/tests without a keyring keep working
     return PREFIX + base64.urlsafe_b64encode(envelope).decode("ascii")

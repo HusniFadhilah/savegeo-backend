@@ -33,6 +33,7 @@ from app.db.models.user import User
 from app.db.session import get_db
 from app.schemas.user import PasswordForgotRequest, PasswordResetRequest, UserLoginRequest, UserRegisterRequest
 from app.schemas.profile import FullNameFields
+from app.services import audit_service
 from app.services.email_service import EmailDeliveryError, send_password_reset_email
 
 router = APIRouter(prefix="/auth", tags=["user-auth"])
@@ -87,17 +88,20 @@ def login(payload: UserLoginRequest, request: Request, response: Response, db: S
     user = db.query(User).filter_by(username=payload.username).first()
     if user is None or not verify_login_password(payload.password, user):
         auth_throttle.record_login_failure(request, "user", payload.username)
+        audit_service.log_auth_event(db, request, "auth.login_failed", "user", user.id if user else None)
         raise HTTPException(status_code=401, detail="Invalid username or password")
     auth_throttle.record_login_success(request, "user", payload.username)
     user.last_login = datetime.now(UTC)
     db.commit()
     set_session_cookie(response, USER_SESSION_COOKIE, create_user_access_token(user))
+    audit_service.log_auth_event(db, request, "auth.login", "user", user.id)
     return {"user": user.to_dict()}
 
 
 @router.post("/logout")
-def logout(response: Response, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def logout(request: Request, response: Response, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     revoke_account_sessions(db, user)
+    audit_service.log_auth_event(db, request, "auth.logout", "user", user.id)
     clear_session_cookie(response, USER_SESSION_COOKIE)
     return {"message": "Logout berhasil"}
 
@@ -138,6 +142,7 @@ def forgot_password(payload: PasswordForgotRequest, request: Request, db: Sessio
         send_password_reset_email(
             user.email, user.username, reset_url,
             request_id=getattr(request.state, "request_id", None),
+            db=db,
         )
     except EmailDeliveryError as exc:
         request_id = getattr(request.state, "request_id", "unknown")

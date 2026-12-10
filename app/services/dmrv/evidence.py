@@ -109,6 +109,12 @@ def _build_archive(snapshot: DmrvSnapshot) -> tuple[bytes, dict, list[str]]:
         if isinstance(entry, dict) and entry.get("status") == "provided" and isinstance(entry.get("artifact"), (dict, list, str)):
             payloads[filename] = _canonical(entry["artifact"])
 
+    # Every provided required component is also written as its own file, so a
+    # "ready" package carries the evidence itself and not only its status.
+    for name in REQUIRED_COMPONENTS:
+        if _component_status(snapshot, name) == "provided":
+            payloads[f"components/{name}.json"] = _canonical(components[name]["artifact"])
+
     component_rows = [
         {"name": name, "status": _component_status(snapshot, name)}
         for name in REQUIRED_COMPONENTS

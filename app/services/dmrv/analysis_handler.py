@@ -10,11 +10,13 @@ from fastapi import HTTPException
 from sqlalchemy import select
 
 from app.core import observability
+from app.core.pipeline_fingerprint import pipeline_fingerprint
 from app.core.viewer_features import ensure_job_feature_access
 from app.db.models.admin_user import AdminUser
 from app.db.models.dmrv_job import DmrvJob, DmrvSnapshot
 from app.db.models.user import User
 from app.db.models.workspace_analysis import WorkspaceAnalysisRun
+from app.services.dmrv import model_gate
 from app.services.dmrv.authz import authorize
 from app.services.dmrv.errors import DmrvError
 from app.services.dmrv.job_handlers import JobContext, JobFailed, RetryableJobError
@@ -78,7 +80,7 @@ def _load_account(ctx: JobContext, account_class: type[User] | type[AdminUser]) 
     return cast("User | AdminUser | None", ctx.db.get(account_class, ctx.principal.id))
 
 
-def _carbon_mrv_status(context: dict, outputs: dict) -> dict:
+def _carbon_mrv_status(context: dict, outputs: dict, gate: dict | None = None) -> dict:
     provenance = as_mapping(context.get("carbon_provenance"))
     method = as_mapping(provenance.get("methodology"))
     sampling = as_mapping(provenance.get("sampling_plan"))
@@ -115,8 +117,13 @@ def _carbon_mrv_status(context: dict, outputs: dict) -> dict:
             "reason": calibration.get("reason") if calibration else ("calibration_result_not_recorded" if calibration_pin else None),
         },
         "validation": {
-            "status": "not_validated",
-            "validation_type": "none",
+            # A project model gate permits screening use at most; it is never an independent validation.
+            "status": f"project_gate_{gate['status']}" if gate else "not_validated",
+            "validation_type": gate["validation_design"] if gate else "none",
+            "usage": "screening" if gate and gate["status"] == "passed" else "experimental",
+            "gate_snapshot_hash": gate["snapshot_hash"] if gate else None,
+            "gate_runs": gate["runs"] if gate else 0,
+            "gate_failures": gate["failures"] if gate else 0,
             "raster_reference": "comparison_available_not_independent_validation" if reference else "not_available",
             "field_plot_evidence": "linked_not_validated" if field_count else "not_available",
         },
@@ -233,8 +240,10 @@ def run(ctx: JobContext) -> dict:
         raise JobFailed("access_revoked", "Izin analisis dicabut sebelum hasil diterbitkan.") from None
     outputs = json.loads(json.dumps(result, allow_nan=False))
     if kind == "carbon":
-        outputs["carbon_mrv"] = _carbon_mrv_status(context, outputs)
-    inputs = {"context": context, "context_hash": digest(context), "adapter_version": "project_analysis_v1"}
+        pin = as_mapping_or_none(parameters.get("_server_model_pin"))
+        outputs["carbon_mrv"] = _carbon_mrv_status(context, outputs, model_gate.summary_for(ctx.db, ctx.project_id, pin))
+    inputs = {"context": context, "context_hash": digest(context), "adapter_version": "project_analysis_v1",
+              "pipeline_fingerprint": pipeline_fingerprint()}
     snapshot_hash = digest({"kind": kind, "inputs": inputs, "outputs": outputs})
     snapshot = ctx.db.scalar(select(DmrvSnapshot).where(DmrvSnapshot.project_id == ctx.project_id, DmrvSnapshot.snapshot_hash == snapshot_hash))
     if snapshot is None:

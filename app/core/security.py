@@ -20,10 +20,12 @@ from fastapi import Depends, HTTPException, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
+from app.core.client_ip import get_client_ip
 from app.core.config import get_settings
 from app.db.models.admin_user import AdminUser
 from app.db.models.user import User
 from app.db.session import get_db
+from app.services import audit_journal
 
 AppViewer = User | AdminUser
 
@@ -246,7 +248,8 @@ def require_recent_mfa(admin: AdminUser) -> None:
 def revoke_account_sessions(db: Session, account: User | AdminUser) -> None:
     # Atomic database increment: durable across workers/restarts and concurrent logouts.
     model = type(account)
-    db.query(model).filter(model.id == account.id).update(
+    # Never held back by the mandatory journal: closing a session must work even when auditing cannot.
+    db.query(model).filter(model.id == account.id).execution_options(**{audit_journal.UNJOURNALLED: True}).update(
         {model.session_version: model.session_version + 1}, synchronize_session=False
     )
     db.commit()
@@ -319,6 +322,8 @@ def get_current_admin(
         )
     ensure_current_session(payload, admin)
     ensure_admin_mfa(payload, admin)
+    request.state.audit_principal = ("admin", admin.id)
+    audit_journal.bind_actor(db, admin.id, get_client_ip(request)[:45])
     return admin
 
 
@@ -356,6 +361,7 @@ def get_current_user(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="User account not found or inactive"
         )
     ensure_current_session(payload, user)
+    request.state.audit_principal = ("user", user.id)
     return user
 
 
@@ -401,6 +407,7 @@ def get_current_disaster_viewer(
             if user is not None and user.is_active:
                 try:
                     ensure_current_session(payload, user)
+                    request.state.audit_principal = ("user", user.id)
                     return user
                 except HTTPException:
                     continue
@@ -410,6 +417,7 @@ def get_current_disaster_viewer(
                 try:
                     ensure_current_session(payload, admin)
                     ensure_admin_mfa(payload, admin)
+                    request.state.audit_principal = ("admin", admin.id)
                     return admin
                 except HTTPException:
                     continue

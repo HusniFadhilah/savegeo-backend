@@ -37,6 +37,7 @@ STATIC_OR_BOUNDED = {
     "/api/version",
     "/api/dmrv/examples/arr-accounting",
     "/api/dmrv/dashboard",
+    "/api/dmrv/allometry-library",  # fixed built-in equation list
     "/api/app/features",
     "/api/basemaps",
     "/api/maps/apple-mapkit/status",

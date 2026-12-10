@@ -50,6 +50,7 @@ def prepare(directory: Path, container: str) -> None:
     GRANT USAGE ON SCHEMA public TO savegeo_runtime;
     GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO savegeo_runtime;
     GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA public TO savegeo_runtime;
+    REVOKE UPDATE,DELETE ON TABLE audit_logs, dmrv_audit_events FROM savegeo_runtime;
     REVOKE ALL ON TABLE alembic_version FROM savegeo_runtime;
     GRANT SELECT ON TABLE alembic_version TO savegeo_runtime;
     ALTER DEFAULT PRIVILEGES FOR ROLE savegeo IN SCHEMA public GRANT SELECT,INSERT,UPDATE,DELETE ON TABLES TO savegeo_runtime;

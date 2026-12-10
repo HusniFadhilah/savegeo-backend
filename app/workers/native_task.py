@@ -91,7 +91,11 @@ def main():
         resource.setrlimit(resource.RLIMIT_AS, (memory, memory))
         resource.setrlimit(resource.RLIMIT_CPU, (120, 120))
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-        resource.setrlimit(resource.RLIMIT_NOFILE, (128, 128))
+        # A parent sandbox can impose a stricter hard limit (the model
+        # converter uses 64). An unprivileged worker cannot raise it.
+        _, nofile_hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        nofile_soft = 128 if nofile_hard == resource.RLIM_INFINITY else min(128, nofile_hard)
+        resource.setrlimit(resource.RLIMIT_NOFILE, (nofile_soft, nofile_hard))
         resource.setrlimit(resource.RLIMIT_FSIZE, (4 * 1024**3, 4 * 1024**3))
     kind, payload = spec["kind"], spec["payload"]
     if kind in {"onnx-inspect", "onnx-predict"}:

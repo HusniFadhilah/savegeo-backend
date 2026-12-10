@@ -89,7 +89,7 @@ from app.schemas.admin import (
     PasswordResetRequest,
     SatelliteProviderUpdateRequest,
 )
-from app.services import audit_service, config_service, gee_service, storage_service, model_lifecycle
+from app.services import audit_journal, audit_service, config_service, gee_service, storage_service, model_lifecycle
 from app.services import model_evaluation_storage
 from app.services.imagery_provider_config import admin_connection_view, effective_settings, save_connection
 from app.services.commercial_imagery_service import COMMERCIAL_PROVIDER_KEYS
@@ -101,7 +101,7 @@ from app.core.viewer_features import (
 )
 from app.services.arcgis_service import configure_arcgis_from_db
 from app.services.datatable_service import datatables_response, is_datatables_request
-from app.services.email_service import EmailDeliveryError, send_password_reset_email
+from app.services.email_service import EmailDeliveryError, send_password_reset_email, validate_mail_config_updates
 from app.services.geo_utils import estimate_area_ha
 
 router = APIRouter(prefix="/admin", tags=["admin"])
@@ -119,8 +119,9 @@ def _is_sensitive_config_key(key: str) -> bool:
 
 def _requires_full_access_config(key: str) -> bool:
     # ArcGIS portal settings can redirect privileged server-side requests, so
-    # manage the whole integration alongside its API key.
-    return _is_sensitive_config_key(key) or key.startswith("arcgis.")
+    # manage the whole integration alongside its API key. SMTP settings are
+    # restricted as a group because they control the identity used for account mail.
+    return _is_sensitive_config_key(key) or key.startswith(("arcgis.", "mail."))
 
 
 def _visible_config_rows(rows: list[SystemConfig], admin: AdminUser) -> list[SystemConfig]:
@@ -162,6 +163,7 @@ def login(payload: LoginRequest, request: Request, response: Response, db: Sessi
     admin = db.query(AdminUser).filter_by(username=payload.username).first()
     if admin is None or not verify_login_password(payload.password, admin):
         auth_throttle.record_login_failure(request, "admin", payload.username)
+        audit_service.log_auth_event(db, request, "auth.login_failed", "admin_user", admin.id if admin else None)
         raise HTTPException(status_code=401, detail="Invalid username or password")
     auth_throttle.record_login_success(request, "admin", payload.username)
     from app.core.security import requires_admin_mfa
@@ -178,12 +180,14 @@ def login(payload: LoginRequest, request: Request, response: Response, db: Sessi
     admin.last_login = datetime.now(UTC)
     db.commit()
     set_session_cookie(response, ADMIN_SESSION_COOKIE, create_access_token(admin))
+    audit_service.log_auth_event(db, request, "auth.login", "admin_user", admin.id)
     return {"user": admin.to_dict()}
 
 
 @router.post("/auth/logout")
-def logout(response: Response, admin: AdminUser = Depends(get_current_admin), db: Session = Depends(get_db)):
+def logout(request: Request, response: Response, admin: AdminUser = Depends(get_current_admin), db: Session = Depends(get_db)):
     revoke_account_sessions(db, admin)
+    audit_service.log_auth_event(db, request, "auth.logout", "admin_user", admin.id)
     clear_session_cookie(response, ADMIN_SESSION_COOKIE)
     return {"message": "Logout berhasil"}
 
@@ -274,6 +278,7 @@ def forgot_password(payload: PasswordForgotRequest, request: Request, db: Sessio
         send_password_reset_email(
             admin.email, admin.username, reset_url,
             request_id=getattr(request.state, "request_id", None),
+            db=db,
         )
     except EmailDeliveryError as exc:
         request_id = getattr(request.state, "request_id", "unknown")
@@ -578,6 +583,9 @@ async def config_update(request: Request, admin: AdminUser = Depends(require_per
     pool_map_resolution_errors = config_service.validate_carbon_pool_map_resolution_updates(
         {key: value for key, value in items if isinstance(key, str)}
     )
+    mail_errors = validate_mail_config_updates(
+        {key: value for key, value in items if isinstance(key, str) and key.startswith("mail.")}
+    )
     for key, value in items:
         if key in rejected:
             errors.append({"key": key, "error": rejected[key]})
@@ -588,10 +596,15 @@ async def config_update(request: Request, admin: AdminUser = Depends(require_per
         if key in pool_map_resolution_errors:
             errors.append({"key": key, "error": pool_map_resolution_errors[key]})
             continue
+        if key in mail_errors:
+            errors.append({"key": key, "error": mail_errors[key]})
+            continue
         if _requires_full_access_config(key) and not admin_has_permission(admin, "secret.write"):
             errors.append({"key": key, "error": "Secret configuration is restricted to full-access administrators"})
             continue
         try:
+            if isinstance(key, str) and key.startswith("mail.") and key != "mail.password" and isinstance(value, str):
+                value = value.strip()
             config_service.upsert_setting(db, key, value, updated_by=admin.id)
             updated.append(key)
         except Exception as exc:  # noqa: BLE001 - bulk update: one bad key shouldn't abort the rest, so it's collected
@@ -2090,6 +2103,7 @@ def _run_company_import(job_id: str, job_type: str, payload: dict, admin_id: int
         admin = db.get(AdminUser, admin_id)
         if admin is None:
             raise RuntimeError("Akun administrator pemilik job tidak ditemukan.")
+        audit_journal.bind_actor(db, admin.id)
 
         def progress(message: str) -> None:
             _write_company_import_job(job_id, {"status": "running", "message": message})

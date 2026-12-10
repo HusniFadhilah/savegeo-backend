@@ -1,22 +1,19 @@
-"""Executive summary report (DOCX) - /api/reports/executive-summary. Ported from app.py."""
+"""Executive summary report (DOCX) built only from a saved analysis job and its server provenance."""
 from __future__ import annotations
 
 import re
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
 from app.reporting.executive_summary import build_executive_summary_docx
 from app.core.security import get_current_app_viewer
-from app.core.bounded_json import read_typed_json_object
-from app.core.viewer_features import ensure_feature_access
 from app.db.models.admin_user import AdminUser
 from app.db.models.user import User
 from app.db.models.analysis_provenance import AnalysisProvenance
 from app.db.session import get_db
-from app.schemas.reports import ExecutiveSummaryRequest
 from app.core.viewer_features import ensure_job_feature_access
 from app.api.routes.analysis_jobs import _read_job, viewer_owns_job
 from app.core.temporal import format_temporal
@@ -28,7 +25,6 @@ router = APIRouter(prefix="/reports", tags=["reports"])
 @router.post("/analysis-jobs/{job_id}/executive-summary")
 async def report_completed_analysis_job(
     job_id: str,
-    request: Request,
     viewer: AdminUser | User = Depends(get_current_app_viewer),
     db: Session = Depends(get_db),
 ):
@@ -50,27 +46,8 @@ async def report_completed_analysis_job(
     ensure_job_feature_access(viewer, job_type, db, parameters)
     result = job["result"]
     analysis: dict = {}
-    carbon_stats: dict = {}
     if job_type.startswith("carbon"):
-        pools = result.get("pools") if isinstance(result.get("pools"), dict) else {}
-        estimated = result.get("carbon_estimated") if isinstance(result.get("carbon_estimated"), dict) else {}
-        if isinstance(estimated.get("statistics"), dict):
-            carbon_stats = dict(estimated["statistics"])
-        if not carbon_stats and pools:
-            first = next((item for item in pools.values() if isinstance(item, dict)), None)
-            if isinstance(first, dict):
-                candidate = first.get("carbon_estimated")
-                estimated = candidate if isinstance(candidate, dict) else {}
-                statistics = estimated.get("statistics")
-                carbon_stats = dict(statistics) if isinstance(statistics, dict) else {}
-        model_info = result.get("model_info") if isinstance(result.get("model_info"), dict) else {}
-        analysis["carbon"] = {
-            "statistics": carbon_stats,
-            "dataset": (result.get("carbon_reference") or {}).get("full_name")
-            if isinstance(result.get("carbon_reference"), dict) else None,
-            "model_name": model_info.get("model_name"),
-            "target_pool": model_info.get("target_pool"),
-        }
+        analysis["carbon_result"] = result
     elif job_type.startswith("landcover"):
         analysis["landcover"] = result
     elif job_type == "vegetation":
@@ -132,30 +109,10 @@ async def report_completed_analysis_job(
 
 
 @router.post("/executive-summary")
-async def executive_summary_docx(
-    request: Request,
-    viewer: AdminUser | User = Depends(get_current_app_viewer),
-    db: Session = Depends(get_db),
-):
-    payload = await read_typed_json_object(request, ExecutiveSummaryRequest)
-    result = payload.get("results") if isinstance(payload.get("results"), dict) else {}
-    included = {
-        "carbon": "app.feature.carbon_stock",
-        "landcover": "app.feature.land_cover",
-        "vegetation": "app.feature.vegetation_indices",
-    }
-    requested = [code for key, code in included.items() if result.get(key)]
-    for code in requested or ["app.feature.carbon_stock"]:
-        ensure_feature_access(viewer, code, db)
-    buf = await run_in_threadpool(build_executive_summary_docx, payload)
-
-    ts = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
-    aoi_raw = str(payload.get("aoi_name") or "report")
-    aoi_slug = re.sub(r"[^a-zA-Z0-9_]", "_", aoi_raw)[:30].strip("_") or "report"
-    filename = f"savegeo_executive_summary_{aoi_slug}_{ts}.docx"
-
-    return StreamingResponse(
-        buf,
-        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+async def removed_client_supplied_summary(viewer: AdminUser | User = Depends(get_current_app_viewer)):
+    """Retired: it printed numbers sent by the browser as if SaveGeo had computed them."""
+    raise HTTPException(
+        410,
+        "Rute ini dihentikan. Buat ringkasan dari analisis tersimpan: "
+        "POST /api/reports/analysis-jobs/{job_id}/executive-summary.",
     )

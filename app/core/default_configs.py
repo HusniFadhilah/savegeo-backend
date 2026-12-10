@@ -153,6 +153,24 @@ DEFAULT_CONFIGS: list[tuple[str, str, str, str, str, str, bool]] = [
     ("imagery.blacksky.credential", os.getenv("BLACKSKY_SPECTRA_CREDENTIAL", ""), "string", "satellite",
      "BlackSky credential", "Credential placeholder; konektor tetap nonaktif tanpa kontrak API resmi", False),
 
+    # -- Transactional email / SMTP --
+    ("mail.mailer", os.getenv("MAIL_MAILER", "smtp"), "string", "mail",
+     "MAIL_MAILER", "Transport email transaksional; saat ini hanya smtp yang didukung.", False),
+    ("mail.host", os.getenv("MAIL_HOST", "smtp.hostinger.com"), "string", "mail",
+     "MAIL_HOST", "Host SMTP, misalnya smtp.example.com.", False),
+    ("mail.port", os.getenv("MAIL_PORT", "587"), "int", "mail",
+     "MAIL_PORT", "Port SMTP; 587 umum dipakai bersama STARTTLS.", False),
+    ("mail.username", os.getenv("MAIL_USERNAME", "info@belajardisini.my.id"), "string", "mail",
+     "MAIL_USERNAME", "Akun untuk autentikasi SMTP.", False),
+    ("mail.password", os.getenv("MAIL_PASSWORD", ""), "string", "mail",
+     "MAIL_PASSWORD", "Password SMTP write-only; disimpan terenkripsi dengan keyring server.", False),
+    ("mail.encryption", os.getenv("MAIL_ENCRYPTION", "tls"), "string", "mail",
+     "MAIL_ENCRYPTION", "Pilih tls (STARTTLS) atau ssl; koneksi tanpa enkripsi ditolak.", False),
+    ("mail.from_address", os.getenv("MAIL_FROM_ADDRESS", "info@belajardisini.my.id"), "string", "mail",
+     "MAIL_FROM_ADDRESS", "Alamat pengirim yang tampil pada email transaksional.", False),
+    ("mail.from_name", os.getenv("MAIL_FROM_NAME", "${APP_NAME}"), "string", "mail",
+     "MAIL_FROM_NAME", "Nama pengirim; ${APP_NAME} memakai nama aplikasi.", False),
+
     # -- ArcGIS connection --
     ("arcgis.enabled", os.getenv("ARCGIS_ENABLED", "false"), "bool", "arcgis",
      "Enable ArcGIS", "Allow ArcGIS REST services in the application", False),
@@ -228,7 +246,7 @@ DEFAULT_CONFIGS: list[tuple[str, str, str, str, str, str, bool]] = [
      "Maks Ukuran File (MB)", "Ukuran maksimum file/foto yang bisa diupload ke chatbot", True),
 
     ("ai.daily_budget_usd", os.getenv("AI_DAILY_BUDGET_USD", "0"), "float", "ai",
-     "Plafon Biaya AI Harian (USD)", "Plafon global harian. Nilai 0 menonaktifkan pembatas biaya; aktifkan setelah harga tiap provider/model diisi.", False),
+     "Plafon Biaya AI Harian (USD)", "Plafon global harian untuk panggilan AI berbayar. Nilai 0 memblokir provider berbayar; model gratis yang dikenali dan Ollama/OpenCode lokal tetap tersedia.", False),
 
     ("ai.model_pricing_json", os.getenv("AI_MODEL_PRICING_JSON", "{}"), "json", "ai",
      "Harga Model AI (JSON)", 'Harga USD per satu juta token, berdasarkan provider:model. Contoh: {"openai:gpt-4o":{"input_per_million_usd":2.5,"output_per_million_usd":10}}. Harga perlu diperbarui sesuai tarif akun/provider.', False),
@@ -253,7 +271,7 @@ DEFAULT_CONFIGS: list[tuple[str, str, str, str, str, str, bool]] = [
 
 # Keys with these suffixes are treated as secrets: masked on GET, write-only on PUT
 # (empty-value PUT is a no-op so a masked GET->PUT roundtrip can't accidentally wipe them).
-SECRET_KEY_SUFFIXES = ("_api_key", ".api_key", "_secret", "_password", "_token", "_credential", "_private_key", "_secret_key", "_api_secret")
+SECRET_KEY_SUFFIXES = ("_api_key", ".api_key", "_secret", "_password", ".password", "_token", "_credential", "_private_key", "_secret_key", "_api_secret")
 
 
 def is_secret_key(key: str) -> bool:

@@ -209,13 +209,21 @@ def capture_field_observation(
     photo: bytes | None, filename: str | None,
 ) -> dict:
     authorize(db, project_id, principal, "field.write")
+    if data.observed_at.tzinfo is None or data.observed_at.utcoffset() is None:
+        raise DmrvError(422, "capture_timezone_required", "Waktu pengamatan harus menyertakan zona waktu.")
+    data = data.model_copy(update={"observed_at": data.observed_at.astimezone(dt.UTC)})
     digest = hashlib.sha256(photo).hexdigest() if photo else None
     existing = db.get(DmrvFieldCapture, data.capture_id)
     if existing:
         existing_doc = db.get(DmrvIntegrityDocument, existing.photo_document_id) if existing.photo_document_id else None
+        existing_observed_at = existing.observed_at
+        # SQLite strips timezone information from DateTime columns. Saved timestamps are
+        # normalized to UTC above, so attaching UTC restores the same instant for replay checks.
+        if existing_observed_at.tzinfo is None:
+            existing_observed_at = existing_observed_at.replace(tzinfo=dt.UTC)
         same = (
             existing.project_id == project_id and existing.plot_code == data.plot_code
-            and existing.observed_at == data.observed_at and existing.latitude == data.latitude
+            and existing_observed_at == data.observed_at and existing.latitude == data.latitude
             and existing.longitude == data.longitude and existing.gps_accuracy_m == data.gps_accuracy_m
             and existing.observation == data.observation and (existing_doc.sha256 if existing_doc else None) == digest
         )
@@ -290,10 +298,12 @@ def capture_field_observation(
         plot_id=plot.id if plot else None,
         photo_document_id=document.id if document else None, qa_flags=qa_flags, created_by=principal.key,
     )
-    db.add(row)
     try:
+        # The photo document must reach the database before the capture that references it:
+        # without a relationship() the unit of work does not order the two inserts.
         if document:
             db.flush()
+        db.add(row)
         db.flush()
         record_audit(db, principal=principal, action="field.capture.sync", resource_type="field_capture",
                      resource_id=row.capture_id, project_id=project_id,

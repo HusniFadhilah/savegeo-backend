@@ -24,6 +24,7 @@ _DMS_RE = re.compile(
 # cell reference. The opening parenthesis distinguishes supported functions.
 _CELL_RE = re.compile(r"(?<![A-Z0-9_])\$?([A-Z]{1,3})\$?(\d+)(?![A-Z0-9_]|\s*\()", re.IGNORECASE)
 _NUMBER_RE = re.compile(r"[-+]?\d+(?:[.,]\d+)?")
+_CARBON_TOTAL_RE = re.compile(r"^=\s*(?:SUM\([^()]*\)|\$?[A-Z]{1,3}\$?\d+)\s*\*\s*(0\.\d+)\s*$", re.IGNORECASE)
 _TRANSECT_RE = re.compile(
     r"no\.?\s*transek.*?(?P<id>T\s*\d+(?:\s*\([^)]*\))?(?:\s+tambahan)?)",
     re.IGNORECASE,
@@ -202,21 +203,17 @@ def _find_text(values: list[Any], needle: str) -> str | None:
 
 
 def _carbon_fraction(rows: list[tuple[int, list[Any], list[Any]]]) -> float:
-    labeled_fractions: list[float] = []
-    fallback_fractions: list[float] = []
+    # Only a carbon total ("=F165*0.47") on a row labelled carbon counts. Side tables put
+    # "Karbon" headers on tree rows, where the constant in the allometry is wood density.
+    candidates: list[float] = []
     for _, formulas, _ in rows:
-        text = " ".join(str(value) for value in formulas if value is not None)
-        for match in re.findall(r"\*\s*(0\.\d+)", text):
-            fraction = float(match)
-            if 0.3 <= fraction <= 0.7:
-                (
-                    labeled_fractions
-                    if "karbon" in text.lower() or "carbon" in text.lower()
-                    else fallback_fractions
-                ).append(fraction)
-    candidates = labeled_fractions or [
-        value for value in fallback_fractions if math.isclose(value, CARBON_FRACTION)
-    ]
+        text = " ".join(str(value) for value in formulas if value is not None).lower()
+        if "karbon" not in text and "carbon" not in text:
+            continue
+        for value in formulas:
+            match = _CARBON_TOTAL_RE.match(str(value))
+            if match and 0.3 <= float(match.group(1)) <= 0.7:
+                candidates.append(float(match.group(1)))
     return Counter(candidates).most_common(1)[0][0] if candidates else CARBON_FRACTION
 
 

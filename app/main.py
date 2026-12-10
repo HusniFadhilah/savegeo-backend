@@ -35,6 +35,7 @@ from app.core.logging_security import install_secret_redaction
 from app.core import telemetry
 from app.core.version import get_product_version
 from app.core.cors import setup_cors
+from app.core.download_audit import DownloadAuditMiddleware
 from app.core.http import SecurityHeadersMiddleware, problem_instance
 from app.core.problem import PROBLEM_RESPONSES, is_registered_code, status_code_name
 from app.db.session import SessionLocal
@@ -111,6 +112,8 @@ def private_swagger(request: Request):
 def private_redoc(request: Request):
     return get_redoc_html(openapi_url=request.scope.get("root_path", "").rstrip("/") + "/openapi.json", title=app.title + " - ReDoc")
 
+# Added first so it sits innermost: CORS and security headers also cover its refusals.
+app.add_middleware(DownloadAuditMiddleware)
 setup_cors(app, settings)
 app.add_middleware(SecurityHeadersMiddleware, settings=settings)
 backend_root = Path(__file__).resolve().parent.parent
