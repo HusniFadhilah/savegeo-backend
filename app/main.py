@@ -57,6 +57,9 @@ async def lifespan(app: FastAPI):
             configure_arcgis_from_db(db)
         except Exception as exc:  # noqa: BLE001 - retain env defaults if DB config is unavailable
             logger.warning("ArcGIS database configuration skipped at startup: %s", exc)
+            # A failed flush leaves the session unusable until it is rolled back.
+            # Earth Engine initialization must not inherit that failed transaction.
+            db.rollback()
         app.state.ee_initialized = gee_service.initialize_ee(db)
     except Exception as exc:  # noqa: BLE001 - startup must not crash the app if GEE/DB is unreachable
         logger.warning("GEE initialization skipped at startup: %s", exc)

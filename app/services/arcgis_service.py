@@ -41,7 +41,8 @@ def configure_arcgis_from_db(db: Session, *, force: bool = False):
 
 def _configure_arcgis_from_db(db: Session, client) -> None:
     settings = get_settings()
-    config_service.get_all_settings(db, category="arcgis")
+    # Reads fall back to environment defaults; they must not seed the entire
+    # configuration table concurrently in every API worker during startup.
     client.configure(
         enabled=bool(config_service.get_setting(db, "arcgis.enabled", settings.arcgis_enabled)),
         portal_url=str(config_service.get_setting(db, "arcgis.portal_url", settings.arcgis_portal_url)),

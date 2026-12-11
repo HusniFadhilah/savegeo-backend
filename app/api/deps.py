@@ -6,7 +6,9 @@ from fastapi import HTTPException, Request, status
 
 def require_ee(request: Request) -> None:
     """Gate GEE-dependent routes. Mirrors legacy `app.config.get("EE_INITIALIZED")` checks."""
-    if not getattr(request.app.state, "ee_initialized", False):
+    from app.services.gee_runtime import ensure_initialized
+
+    if not ensure_initialized(request.app):
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Google Earth Engine belum diinisialisasi. Cek kredensial di Admin Panel.",

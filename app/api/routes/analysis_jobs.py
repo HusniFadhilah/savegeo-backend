@@ -25,6 +25,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 
+from app.api.deps import require_ee
 from app.core.config import get_settings
 from app.core.security import AppViewer, get_current_app_viewer
 from app.core.temporal import format_rfc3339, utc_now
@@ -851,8 +852,8 @@ def _create_analysis_job_sync(request: Request, data: dict[str, Any], viewer: Ap
                 except HTTPException:
                     pass
 
-    if needs_ee and not getattr(request.app.state, "ee_initialized", False):
-        raise HTTPException(status_code=503, detail="Google Earth Engine belum diinisialisasi. Cek kredensial di Admin Panel.")
+    if needs_ee:
+        require_ee(request)
 
     if analysis_queue.enabled():
         record, created = analysis_queue.prepare(db, job_type, payload, owner, cache_key,
