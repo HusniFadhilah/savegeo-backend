@@ -250,22 +250,30 @@ def _run_with_fallback(compute, cfg: dict, primary: tuple[str, str]) -> tuple[di
     raise _AiCallError(primary, primary_error)
 
 
-def _user_error_message(provider: str, exc: BaseException) -> tuple[str, bool]:
-    """Return ``(fixed Indonesian message, retryable)``; never includes raw error text."""
+def _user_error_message(provider: str, exc: BaseException) -> tuple[str, bool, int]:
+    """Return ``(fixed Indonesian message, retryable, HTTP status)``; never includes raw error text.
+
+    A provider that is down, busy, out of quota or not configured is a 503
+    (OBS-22): the service is unavailable, the server did not crash. Anything
+    unclassified stays a 500.
+    """
     err_str = str(exc)
     if provider == "ollama" and providers.is_availability_error(exc):
         return (
             "Ollama tidak tersedia saat ini. Pastikan server Ollama berjalan atau pilih provider lain "
             "(percakapan Anda tetap tersimpan).",
             True,
+            503,
         )
     if any(code in err_str for code in ("503", "UNAVAILABLE", "overloaded", "529")):
-        return "Server AI sedang sibuk. Coba lagi dalam beberapa detik.", True
+        return "Server AI sedang sibuk. Coba lagi dalam beberapa detik.", True, 503
     if "429" in err_str or "quota" in err_str.lower():
-        return "Batas kuota AI tercapai. Coba lagi nanti atau ganti model/provider di admin.", True
+        return "Batas kuota AI tercapai. Coba lagi nanti atau ganti model/provider di admin.", True, 503
     if "401" in err_str or "403" in err_str or "API key" in err_str:
-        return "API key tidak valid atau belum dikonfigurasi. Cek pengaturan admin.", False
-    return "Terjadi kesalahan pada AI. Coba lagi beberapa saat.", providers.is_availability_error(exc)
+        return "Penyedia AI belum dikonfigurasi atau API key tidak valid. Hubungi administrator.", False, 503
+    if providers.is_availability_error(exc):
+        return "Penyedia AI tidak dapat dihubungi saat ini. Coba lagi beberapa saat.", True, 503
+    return "Terjadi kesalahan pada AI. Coba lagi beberapa saat.", False, 500
 
 
 def run_agent_control(
@@ -443,7 +451,7 @@ def run_agent_control(
                 cause.status_code,
                 {"Retry-After": str(cause.retry_after)},
             )
-        user_msg, retryable = _user_error_message(err.provider, cause)
+        user_msg, retryable, error_status = _user_error_message(err.provider, cause)
         return (
             {
                 "intent": "error",
@@ -455,7 +463,7 @@ def run_agent_control(
                 "retryable": retryable,
                 "ai": {"provider": err.provider, "model": err.model, "fallback_used": False},
             },
-            500,
+            error_status,
             {},
         )
 

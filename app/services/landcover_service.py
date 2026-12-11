@@ -700,6 +700,29 @@ def landcover_visual_image(dataset: str, image):
     return visual, {"min": 0, "max": max(len(class_values) - 1, 0), "palette": palette}
 
 
+# Edge pixels of a 10 m grid on a ~500 ha AOI account for roughly 1% of its
+# area; a larger gap means part of the AOI has no valid class (UAT PK-05).
+LANDCOVER_AREA_TOLERANCE_PCT = 2.0
+
+
+def landcover_area_reconciliation(aoi_area_m2: float, classified_area_ha: float) -> dict:
+    """Compare the classified total with the AOI so unclassified area is reported, not hidden (DC-03)."""
+    aoi_area_ha = float(aoi_area_m2) / 10000
+    if aoi_area_ha <= 0:
+        return {}
+    difference_ha = aoi_area_ha - float(classified_area_ha)
+    difference_pct = difference_ha / aoi_area_ha * 100
+    return {
+        "aoi_area_ha": round(aoi_area_ha, 2),
+        "unclassified_area_ha": round(difference_ha, 2),
+        "unclassified_area_pct": round(difference_pct, 1),
+        "classified_coverage_pct": round(float(classified_area_ha) / aoi_area_ha * 100, 1),
+        "area_tolerance_pct": LANDCOVER_AREA_TOLERANCE_PCT,
+        "area_within_tolerance": abs(difference_pct) <= LANDCOVER_AREA_TOLERANCE_PCT,
+        "percentage_basis": "classified_area",
+    }
+
+
 def summarize_landcover_image(dataset: str, image, aoi, lc_scale: int, metadata: dict, include_improbable_classes: bool = False):
     summary = summarize_landcover_classes(dataset, image, aoi, lc_scale, include_improbable_classes)
     if not summary:
@@ -793,6 +816,7 @@ def analyze_landcover(data: dict) -> dict:
             summary = summarize_landcover_image(dataset, image, aoi, scale, metadata, bool(data.get("include_improbable_classes", False)))
             if not summary:
                 raise AnalysisError("Tidak ada piksel kelas valid pada AOI/periode.", 404)
+            summary.update(landcover_area_reconciliation(area_m2, summary["total_area_ha"]))
             if dataset == "Dynamic_World":
                 summary.update({"confidence": metadata.get("confidence"), "coverage_note": metadata.get("coverage_note"), "dw_probability_threshold": metadata.get("dw_probability_threshold")})
                 mode = data.get("dw_mode", "mode")

@@ -92,6 +92,7 @@ async def agent_control(
             400: "agent_invalid_request",
             404: "agent_session_not_found",
             429: "agent_rate_limited",
+            503: "agent_provider_unavailable",
         }.get(status_code, "agent_provider_error")
         raise HTTPException(status_code=status_code, detail=result, headers=headers)
     return JSONResponse(content=result, status_code=status_code, headers=headers)

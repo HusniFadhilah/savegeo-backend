@@ -10,6 +10,16 @@ import os
 from app.core.version import get_product_version
 from app.registries.blue_carbon_open_datasets import BLUE_CARBON_OPEN_DATASETS
 
+# Keys that older releases seeded but the server never read: CORS origins, the
+# region API base URL and the ESRI collection id come from environment settings
+# (`app.core.config.Settings`). Rows left in existing databases are hidden from
+# System Config and cannot be written, so admins are not misled into editing them.
+RETIRED_CONFIG_KEYS: frozenset[str] = frozenset({
+    "app.allowed_origins",
+    "app.region_api_base",
+    "app.esri_collection_id",
+})
+
 DEFAULT_CONFIGS: list[tuple[str, str, str, str, str, str, bool]] = [
     ("carbon.bluecarbon_profiles", json.dumps(BLUE_CARBON_OPEN_DATASETS, ensure_ascii=False), "json", "carbon",
      "Katalog Blue Carbon", "Sumber terbuka blue carbon pada katalog pengguna; nilai pool kosong bila sumber tidak memberi angka ringkasan.", False),
@@ -103,15 +113,6 @@ DEFAULT_CONFIGS: list[tuple[str, str, str, str, str, str, bool]] = [
 
     ("carbon.co2_factor", os.getenv("CO2_CONVERSION_FACTOR", "3.67"), "float", "carbon",
      "CO₂ conversion factor", "IPCC C→CO₂ factor", True),
-
-    ("app.allowed_origins", os.getenv("ALLOWED_ORIGINS", "http://localhost:5500,http://localhost:3000"), "string", "app",
-     "Allowed CORS origins", "Comma-separated origins", False),
-
-    ("app.region_api_base", os.getenv("REGION_API_BASE_URL", "https://api.sp3stab.id/api/en"), "string", "app",
-     "Region API base URL", "External region data API", False),
-
-    ("app.esri_collection_id", os.getenv("ESRI_COLLECTION_ID", "projects/sat-io/open-datasets/landcover/ESRI_Global-LULC_10m_TS"), "string", "app",
-     "ESRI collection ID", "GEE asset ID", False),
 
     ("app.name", os.getenv("APP_NAME", "GeoMoka Platform"), "string", "app",
      "Platform name", "Shown in UI", True),

@@ -163,11 +163,18 @@ def _problem_response(
             code = candidate
         if status_code < 500 and isinstance(detail.get("message"), str):
             detail_text = detail["message"]
-    if status_code >= 500:
-        detail_text = "An internal server error occurred. Please try again later."
+    # 5xx detail stays a fixed sentence so exception text never leaks; 501 and
+    # 503 get their own wording because they are not crashes (OBS-21, OBS-22).
+    title = "Request error"
+    if status_code == 501:
+        title, detail_text = "Not implemented", "This feature is not available yet."
+    elif status_code == 503:
+        title, detail_text = "Service unavailable", "The service is temporarily unavailable. Please try again later."
+    elif status_code >= 500:
+        title, detail_text = "Internal server error", "An internal server error occurred. Please try again later."
     body: dict[str, object] = {
         "type": f"urn:savegeo:problem:{status_code}",
-        "title": "Request error" if status_code < 500 else "Internal server error",
+        "title": title,
         "status": status_code,
         "detail": detail_text,
         # Prefer the registered route template so a 404 does not reveal whether

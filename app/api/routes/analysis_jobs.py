@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import require_ee
 from app.core.config import get_settings
+from app.core.problem import DOMAIN_ERROR_CODES
 from app.core.security import AppViewer, get_current_app_viewer
 from app.core.temporal import format_rfc3339, utc_now
 from app.core.version import get_product_version
@@ -520,6 +521,26 @@ def _complete_cached_job(
     return {"job_id": job_id, "status": "succeeded", "status_url": f"/analysis-jobs/{job_id}", "cache_hit": True}
 
 
+def _failed_analysis_job(job_id: str, job_type: str, exc: AnalysisError) -> dict[str, Any]:
+    """Stored status of a job that failed with a known analysis error.
+
+    A registered ``code`` lets the client show its own text in the interface
+    language instead of the server's Indonesian sentence (OBS-08).
+    """
+    data: dict[str, Any] = {
+        "job_id": job_id,
+        "type": job_type,
+        "status": "failed",
+        "finished_at": _now(),
+        "error": public_analysis_error(exc),
+        "status_code": exc.status_code,
+    }
+    code = (exc.extra or {}).get("code")
+    if exc.status_code < 500 and isinstance(code, str) and code in DOMAIN_ERROR_CODES:
+        data["code"] = code
+    return data
+
+
 def _analyze_carbon_job(db: Session, payload: dict) -> dict:
     return carbon_service.analyze_carbon(db, resolve_known_aoi(payload))
 
@@ -626,6 +647,11 @@ def _run_job(
             from app.services.carbon_calibration_runtime import apply_selected_calibration
 
             result = apply_selected_calibration(db, result, payload, model_pin=pinned_model)
+        elif isinstance(result, dict) and job_type in {"carbon", "carbon_local"}:
+            from app.services.carbon_calibration_runtime import mark_calibration_not_requested
+
+            # Uncalibrated results must say so instead of leaving the status blank (UAT PK-02).
+            result = mark_calibration_not_requested(result)
         if isinstance(result, dict):
             result = {**result, "quality_assessment": assess_result_quality(job_type, result)}
         if cache_key and owner:
@@ -665,17 +691,7 @@ def _run_job(
     except AnalysisError as exc:
         if cache_key and owner:
             _upsert_carbon_cache(db, cache_key=cache_key, owner=owner, job_id=job_id, job_type=job_type, status="failed")
-        _write_job(
-            job_id,
-            {
-                "job_id": job_id,
-                "type": job_type,
-                "status": "failed",
-                "finished_at": _now(),
-                "error": public_analysis_error(exc),
-                "status_code": exc.status_code,
-            },
-        )
+        _write_job(job_id, _failed_analysis_job(job_id, job_type, exc))
         provenance_service.update_analysis_provenance(
             db,
             job_id,

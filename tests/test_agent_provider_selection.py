@@ -203,7 +203,7 @@ def test_unhealthy_fallback_is_not_used_and_error_is_sanitized(db_session, monke
         raise ConnectionError("Connection error. http://secret-host:11434 key=sk-or-secret-key-value")
 
     result, status, _ = _control(db_session, monkeypatch, {}, plan=plan, fallback_health="auth_failed")
-    assert status == 500
+    assert status == 503
     assert result["intent"] == "error"
     assert result["ai"]["provider"] == "ollama"
     assert result["ai"]["fallback_used"] is False
@@ -221,9 +221,18 @@ def test_non_availability_errors_do_not_trigger_fallback(db_session, monkeypatch
         raise ValueError("API key tidak dikonfigurasi untuk provider ini.")
 
     result, status, _ = _control(db_session, monkeypatch, {}, plan=plan)
-    assert status == 500
+    assert status == 503  # OBS-22: missing provider configuration is not a server crash
     assert calls == ["ollama"]
     assert result["ai"]["fallback_used"] is False
+
+
+def test_unclassified_agent_failures_remain_server_errors(db_session, monkeypatch):
+    def plan(message, page_state, image, attachment, history):
+        raise KeyError("unexpected")
+
+    result, status, _ = _control(db_session, monkeypatch, {}, plan=plan)
+    assert status == 500
+    assert result["intent"] == "error"
 
 
 def test_over_budget_primary_uses_healthy_allowed_fallback(db_session, monkeypatch):

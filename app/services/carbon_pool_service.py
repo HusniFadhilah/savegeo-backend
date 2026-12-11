@@ -613,10 +613,12 @@ def analyze_carbon_pool(db, data):
                     f"Tidak ditemukan piksel tutupan pohon yang valid di AOI untuk estimasi karbon {pool_label}. "
                     "Pilih area berhutan atau periksa tahun analisis.",
                     422,
+                    extra={"code": "no_valid_pixels"},
                 )
             raise AnalysisError(
                 f"AOI tidak memiliki piksel valid untuk dataset karbon {meta.get('name') or key}.",
                 422,
+                extra={"code": "no_valid_pixels"},
             )
         stats = _pool_density_statistics(raw, scale, int(meta["resolution"]))
         if not stats.get("histogram"):

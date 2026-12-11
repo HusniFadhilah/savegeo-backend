@@ -37,7 +37,7 @@ from app.core import auth_throttle
 from app.core.public_http import public_http, requests as safe_requests
 from app.core.config import get_settings
 from app.core.bounded_json import read_typed_json_object
-from app.core.default_configs import is_sensitive_config_key
+from app.core.default_configs import DEFAULT_CONFIGS, is_sensitive_config_key
 from app.core.security import (
     admin_has_permission,
     create_access_token,
@@ -122,6 +122,19 @@ def _requires_full_access_config(key: str) -> bool:
     # manage the whole integration alongside its API key. SMTP settings are
     # restricted as a group because they control the identity used for account mail.
     return _is_sensitive_config_key(key) or key.startswith(("arcgis.", "mail."))
+
+
+_CONFIG_CATALOG_KEYS = frozenset(entry[0] for entry in DEFAULT_CONFIGS)
+
+
+def _is_known_config_key(key: object) -> bool:
+    if not isinstance(key, str):
+        return False
+    if key in _CONFIG_CATALOG_KEYS:
+        return True
+    # The key pool stores one row per provider (see key_pool_status below).
+    prefix = "ai.backup_keys."
+    return key.startswith(prefix) and key[len(prefix):] in _KEY_POOL_PROVIDERS
 
 
 def _visible_config_rows(rows: list[SystemConfig], admin: AdminUser) -> list[SystemConfig]:
@@ -281,19 +294,14 @@ def forgot_password(payload: PasswordForgotRequest, request: Request, db: Sessio
             db=db,
         )
     except EmailDeliveryError as exc:
+        # Same response as an unknown identifier (OBS-18): a 503 here would
+        # reveal which accounts exist whenever mail delivery is down.
         request_id = getattr(request.state, "request_id", "unknown")
         logger.warning(
             "Admin password reset email unavailable request_id=%s error_type=%s",
             request_id,
             type(exc).__name__,
         )
-        raise HTTPException(
-            status_code=503,
-            detail={
-                "code": "password_reset_email_unavailable",
-                "message": "Email pengaturan ulang belum dapat dikirim. Coba lagi nanti atau hubungi administrator.",
-            },
-        ) from exc
 
     return {"message": RESET_REQUEST_MESSAGE}
 
@@ -560,8 +568,24 @@ async def config_update(request: Request, admin: AdminUser = Depends(require_per
     else:
         items = [(k, v) for k, v in body.items()]
 
+    # OBS-19: only catalog keys (plus the key-pool's per-provider backup keys)
+    # may be stored. OBS-23: when nothing in the request is writable, answer
+    # with a real 4xx instead of 200 + per-key errors. Both checks run before
+    # the AI validation below, which can probe provider endpoints.
+    can_write_secrets = admin_has_permission(admin, "secret.write")
+    unknown_keys = [key for key, _ in items if not _is_known_config_key(key)]
+    restricted_keys = [
+        key for key, _ in items
+        if _is_known_config_key(key) and _requires_full_access_config(key) and not can_write_secrets
+    ]
+    if items and len(unknown_keys) + len(restricted_keys) == len(items):
+        if restricted_keys:
+            raise HTTPException(status_code=403, detail="Secret configuration is restricted to full-access administrators")
+        raise HTTPException(status_code=400, detail=f"Unknown configuration key: {', '.join(map(str, unknown_keys))}")
+    items = [(key, value) for key, value in items if key not in unknown_keys]
+
     updated = []
-    errors = []
+    errors = [{"key": key, "error": "Unknown configuration key"} for key in unknown_keys]
     warnings: list[str] = []
     rejected: dict[str, str] = {}
     ai_updates = {k: v for k, v in items if isinstance(k, str) and k.startswith("ai.")}

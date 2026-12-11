@@ -145,19 +145,14 @@ def forgot_password(payload: PasswordForgotRequest, request: Request, db: Sessio
             db=db,
         )
     except EmailDeliveryError as exc:
+        # Same response as an unknown identifier (OBS-18): a 503 here would
+        # reveal which accounts exist whenever mail delivery is down.
         request_id = getattr(request.state, "request_id", "unknown")
         logger.warning(
             "User password reset email unavailable request_id=%s error_type=%s",
             request_id,
             type(exc).__name__,
         )
-        raise HTTPException(
-            status_code=503,
-            detail={
-                "code": "password_reset_email_unavailable",
-                "message": "Email pengaturan ulang belum dapat dikirim. Coba lagi nanti atau hubungi administrator.",
-            },
-        ) from exc
 
     return {"message": RESET_REQUEST_MESSAGE}
 

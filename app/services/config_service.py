@@ -15,7 +15,7 @@ import time
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.default_configs import DEFAULT_CONFIGS, is_sensitive_config_key, is_secret_key
+from app.core.default_configs import DEFAULT_CONFIGS, RETIRED_CONFIG_KEYS, is_sensitive_config_key, is_secret_key
 from app.db.models.system_config import SystemConfig
 
 _cache: dict[str, object] = {}
@@ -66,7 +66,7 @@ def get_all_settings(db: Session, category: str | None = None) -> list[SystemCon
     query = db.query(SystemConfig)
     if category:
         query = query.filter(SystemConfig.category == category)
-    return query.all()
+    return [row for row in query.all() if row.key not in RETIRED_CONFIG_KEYS]
 
 
 def ensure_default_settings(db: Session) -> int:

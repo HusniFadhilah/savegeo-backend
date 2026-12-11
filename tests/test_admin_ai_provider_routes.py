@@ -52,9 +52,9 @@ def test_config_update_blocks_ollama_model_that_is_not_installed(monkeypatch):
         lambda base_url, **kw: {"reachable": True, "models": [{"name": "llama3.2:latest"}], "latency_ms": 3, "error": None},
     )
     body = {"updates": [{"key": "ai.provider", "value": "ollama"}, {"key": "ai.model", "value": "qwen3:8b"},
-                        {"key": "app.title", "value": "ok"}]}
+                        {"key": "app.name", "value": "ok"}]}
     result = asyncio.run(admin.config_update(_Request(body), _Admin(), db=None))
-    assert saved == {"app.title": "ok"}
+    assert saved == {"app.name": "ok"}
     assert {e["key"] for e in result["errors"]} == {"ai.provider", "ai.model"}
     assert "llama3.2:latest" in result["errors"][0]["error"]
 
@@ -78,6 +78,56 @@ def test_config_update_rejects_metadata_endpoint_as_ollama_url(monkeypatch):
     result = asyncio.run(admin.config_update(_Request(body), _Admin(), db=None))
     assert saved == {}
     assert result["errors"][0]["key"] == "ai.ollama_base_url"
+
+
+def test_config_update_rejects_keys_outside_the_catalog(monkeypatch):
+    """OBS-19: PUT /admin/config must not create arbitrary rows."""
+    saved = _settings(monkeypatch, {})
+    body = {"updates": [{"key": "app.name", "value": "ok"}, {"key": "uat.not_a_setting", "value": "x"}]}
+    result = asyncio.run(admin.config_update(_Request(body), _Admin(), db=None))
+    assert saved == {"app.name": "ok"}
+    assert result["errors"] == [{"key": "uat.not_a_setting", "error": "Unknown configuration key"}]
+
+
+def test_config_update_with_only_unknown_keys_is_a_bad_request(monkeypatch):
+    saved = _settings(monkeypatch, {})
+    with pytest.raises(admin.HTTPException) as caught:
+        asyncio.run(admin.config_update(_Request({"uat.not_a_setting": "x"}), _Admin(), db=None))
+    assert caught.value.status_code == 400
+    assert "uat.not_a_setting" in str(caught.value.detail)
+    assert saved == {}
+
+
+def test_config_update_keeps_key_pool_backup_keys_writable(monkeypatch):
+    saved = _settings(monkeypatch, {})
+    result = asyncio.run(admin.config_update(_Request({"ai.backup_keys.gemini": "k1\nk2"}), _Admin(), db=None))
+    assert saved == {"ai.backup_keys.gemini": "k1\nk2"}
+    assert result["errors"] == []
+    with pytest.raises(admin.HTTPException) as caught:
+        asyncio.run(admin.config_update(_Request({"ai.backup_keys.not-a-provider": "k"}), _Admin(), db=None))
+    assert caught.value.status_code == 400
+
+
+def test_config_update_is_forbidden_when_no_key_is_writable(monkeypatch):
+    """OBS-23: an admin without secret.write gets 403, not 200 with per-key errors."""
+    saved = _settings(monkeypatch, {})
+    monkeypatch.setattr(admin, "admin_has_permission", lambda a, p: p != "secret.write")
+    with pytest.raises(admin.HTTPException) as caught:
+        asyncio.run(admin.config_update(
+            _Request({"updates": [{"key": "ai.backup_keys.gemini", "value": "k"}, {"key": "mail.host", "value": "smtp.example"}]}),
+            _Admin(), db=None,
+        ))
+    assert caught.value.status_code == 403
+    assert saved == {}
+
+
+def test_config_update_mixed_permissions_saves_allowed_keys(monkeypatch):
+    saved = _settings(monkeypatch, {})
+    monkeypatch.setattr(admin, "admin_has_permission", lambda a, p: p != "secret.write")
+    body = {"updates": [{"key": "app.name", "value": "ok"}, {"key": "mail.host", "value": "smtp.example"}]}
+    result = asyncio.run(admin.config_update(_Request(body), _Admin(), db=None))
+    assert saved == {"app.name": "ok"}
+    assert [e["key"] for e in result["errors"]] == ["mail.host"]
 
 
 def test_ollama_models_route_uses_configured_url_and_reports_real_state(monkeypatch):

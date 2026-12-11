@@ -154,6 +154,26 @@ def test_reset_email_uses_fragment_not_server_query(auth_app, kind, monkeypatch)
     assert parse_qs(link.fragment)["token"]
 
 
+@pytest.mark.parametrize("kind", ["user", "admin"])
+def test_forgot_password_does_not_reveal_accounts_when_email_fails(auth_app, kind, monkeypatch, caplog):
+    """OBS-18: a mail outage must not turn the reset endpoint into an account oracle."""
+    from app.services.email_service import EmailDeliveryError
+
+    client, _ = auth_app
+    module = user_auth if kind == "user" else admin
+
+    def fail(*_args, **_kwargs):
+        raise EmailDeliveryError("MAIL_HOST belum dikonfigurasi.")
+
+    monkeypatch.setattr(module, "send_password_reset_email", fail)
+    prefix = "/api/auth" if kind == "user" else "/api/admin/auth"
+    known = client.post(prefix + "/forgot-password", json={"identifier": "alice" if kind == "user" else "admin"})
+    unknown = client.post(prefix + "/forgot-password", json={"identifier": "nobody-here"})
+    assert known.status_code == unknown.status_code == 200
+    assert known.json() == unknown.json()
+    assert "password reset email unavailable" in caplog.text
+
+
 def test_http_chat_history_and_mutations_reject_other_users_and_admins(auth_app):
     client, factory = auth_app
     with factory() as db:

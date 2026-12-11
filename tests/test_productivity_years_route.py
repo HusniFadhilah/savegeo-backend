@@ -9,7 +9,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api.routes import carbon as carbon_routes
-from app.services import carbon_extensions
+from app.services import carbon_extensions, gee_runtime
 
 
 def _client(*, ee_initialized: bool) -> TestClient:
@@ -33,7 +33,10 @@ def test_returns_years_from_modis(monkeypatch):
     assert response.json()["years"] == [2024, 2023]
 
 
-def test_requires_initialized_earth_engine():
+def test_requires_initialized_earth_engine(monkeypatch):
+    # require_ee retries initialization per worker; keep it failed so the test
+    # does not depend on Earth Engine credentials on this machine.
+    monkeypatch.setattr(gee_runtime, "ensure_initialized", lambda _app: False)
     with _client(ee_initialized=False) as client:
         assert client.get(URL).status_code == 503
 

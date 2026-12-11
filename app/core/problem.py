@@ -74,6 +74,7 @@ DOMAIN_ERROR_CODES: frozenset[str] = frozenset(
         "mfa_required",
         "mfa_step_up_required",
         "missing_component",
+        "no_valid_pixels",
         "model_not_active",
         "model_not_approved",
         "model_release_invalid",

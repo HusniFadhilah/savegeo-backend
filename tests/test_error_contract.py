@@ -90,6 +90,14 @@ def client():
     def spoofed():
         raise HTTPException(400, {"code": "totally_made_up_code", "message": "x"})
 
+    @router.get("/not-implemented")
+    def not_implemented():
+        raise HTTPException(501, "WORKFLOW_EXECUTION_UNAVAILABLE")
+
+    @router.get("/unavailable")
+    def unavailable():
+        raise HTTPException(503, "upstream said: postgresql://user:hunter2@db.internal")
+
     @router.get("/boom")
     def boom():
         raise RuntimeError("postgresql://user:hunter2@db.internal/app failed at /srv/app/secret.py")
@@ -121,6 +129,22 @@ def test_internal_error_body_never_contains_exception_text(client):
     payload = response.json()
     assert payload["code"] == "internal_error"
     assert payload["request_id"]
+
+
+def test_not_implemented_is_not_reported_as_an_internal_error(client):
+    """OBS-21: a 501 must say the feature is not available, not 'Internal server error'."""
+    payload = client.get("/__contract/not-implemented").json()
+    assert payload["status"] == 501 and payload["code"] == "not_implemented"
+    assert payload["title"] == "Not implemented"
+    assert "not available" in payload["detail"]
+    assert "internal" not in (payload["title"] + payload["detail"]).lower()
+
+
+def test_service_unavailable_has_its_own_title_and_hides_detail(client):
+    payload = client.get("/__contract/unavailable").json()
+    assert payload["status"] == 503 and payload["title"] == "Service unavailable"
+    assert "temporarily unavailable" in payload["detail"]
+    assert "hunter2" not in repr(payload)
 
 
 def test_exported_error_code_file_matches_the_registry():

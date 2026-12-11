@@ -27,6 +27,20 @@ def _not_applied(result: dict[str, Any], reason: str, model_id: Any = None) -> d
     return updated
 
 
+NOT_REQUESTED_REASON = "Tidak ada versi kalibrasi lapangan yang dipilih; nilai berasal dari model atau referensi tanpa kalibrasi lapangan."
+
+
+def mark_calibration_not_requested(result: dict[str, Any]) -> dict[str, Any]:
+    """Record an explicit ``not_applied`` status when no calibration was requested.
+
+    A result that already carries a calibration status is returned unchanged.
+    """
+    existing = as_mapping(result.get("model_info")).get("calibration")
+    if isinstance(existing, dict) and existing.get("status"):
+        return result
+    return _not_applied(result, NOT_REQUESTED_REASON)
+
+
 def _geometry(value: Any):
     if not isinstance(value, dict):
         return None

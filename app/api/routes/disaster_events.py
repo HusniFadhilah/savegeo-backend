@@ -139,12 +139,18 @@ def _get_published_event(db: Session, event_id: int) -> DisasterEvent:
     return event
 
 
-def _build_analyses(db: Session, event_id: int, *, force_refresh_tiles: bool = False) -> list[dict]:
+def _build_analyses(db: Session, event_id: int, *, force_refresh_tiles: bool = False, include_results: bool = True) -> list[dict]:
     """One entry per enabled registry model - `available=True` only if a
     published result exists for that model on this event. Disabled models are
     omitted entirely (hidden); enabled-but-not-yet-run models are listed with
     `available: False` so User sees "Not Available" instead of the item
-    vanishing (contract doc, section B)."""
+    vanishing (contract doc, section B).
+
+    A model is available when any of its published runs passes the capability
+    check, newest first - the same rule `_available_analysis_counts` applies to
+    the event list (OBS-11). `include_results=False` skips result serialization,
+    which can refresh Earth Engine tile URLs, for callers that only need
+    availability."""
     entries = []
     event = disaster_repo.get_event(db, event_id)
     models = disaster_model_registry.list_models(enabled_only=True, disaster_type=event.disaster_type if event else None)
@@ -153,15 +159,22 @@ def _build_analyses(db: Session, event_id: int, *, force_refresh_tiles: bool = F
             model for model in disaster_model_registry.list_models(enabled_only=False, disaster_type="other")
             if model.get("result_semantics") == "not_available"
         )
+    published_runs = disaster_repo.list_published_analyses(db, event_id) if models else []
     for model in models:
         model_id = model["model_id"]
-        published = disaster_repo.get_published_analysis(db, event_id, model_id)
-        if published is not None and published[0].status in ("completed", "review_required", "published"):
+        published = None
+        capability = None
+        for run, result in published_runs:  # newest first
+            if run.model_id != model_id or run.status not in ("completed", "review_required", "published"):
+                continue
+            check = disaster_capability_service.validate_persisted_result(db, event, run, result)
+            if capability is None or check.allowed:
+                capability = check  # keep the newest run's reasons when none is valid
+            if check.allowed:
+                published = (run, result)
+                break
+        if published is not None and capability is not None:
             run, result = published
-            capability = disaster_capability_service.validate_persisted_result(db, event, run, result)
-        else:
-            capability = None
-        if published is not None and capability and capability.allowed:
             entries.append({
                 "model_id": model_id,
                 "user_label": model["user_label"],
@@ -176,7 +189,9 @@ def _build_analyses(db: Session, event_id: int, *, force_refresh_tiles: bool = F
                 "result": serialize_result_for_view(db, run, result, include_features=(
                     model.get("output_type") in {"feature_collection", "polygon"}
                     or str(model.get("output_type", "")).startswith("polygon")
-                ), force_refresh_tiles=force_refresh_tiles),
+                ), force_refresh_tiles=force_refresh_tiles) if include_results
+                # Stored payload without features or tile refresh; completeness reads `comparison`.
+                else result.to_dict(include_features=False),
             })
         else:
             entries.append({
@@ -444,7 +459,7 @@ def get_disaster_statistics(event_id: int, viewer=Depends(get_current_disaster_v
         },
         "kpis": kpis,
         "cross_layer": cross_layer,
-        "completeness": build_completeness(event.disaster_type, _build_analyses(db, event_id)),
+        "completeness": build_completeness(event.disaster_type, _build_analyses(db, event_id, include_results=False)),
     }
 
 

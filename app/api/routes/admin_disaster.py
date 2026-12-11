@@ -31,7 +31,8 @@ import stat
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import Response
 from starlette.concurrency import run_in_threadpool
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
+from shapely.geometry import shape
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -138,6 +139,24 @@ class EventUpdateRequest(BaseModel):
 class AoiCreateRequest(BaseModel):
     geojson: dict
     source: str | None = "draw"
+
+    @field_validator("geojson")
+    @classmethod
+    def require_polygon_area(cls, value: dict) -> dict:
+        # OBS-20: impact statistics need an area. Downstream readers expect a
+        # Geometry or a Feature (see disaster_events.shape(geojson.get("geometry", ...))).
+        message = "AOI harus berupa geometri Polygon atau MultiPolygon yang valid (GeoJSON Geometry atau Feature)."
+        geometry = value.get("geometry") if value.get("type") == "Feature" else value
+        if not isinstance(geometry, dict) or geometry.get("type") not in {"Polygon", "MultiPolygon"}:
+            raise ValueError(message)
+        try:
+            polygon = shape(geometry)
+            valid_area = not polygon.is_empty and polygon.area > 0
+        except Exception as exc:  # malformed coordinates
+            raise ValueError(message) from exc
+        if not valid_area:
+            raise ValueError(message)
+        return value
 
 
 class ImageryCreateRequest(BaseModel):
