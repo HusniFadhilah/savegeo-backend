@@ -610,7 +610,11 @@ async def config_update(request: Request, admin: AdminUser = Depends(require_per
     mail_errors = validate_mail_config_updates(
         {key: value for key, value in items if isinstance(key, str) and key.startswith("mail.")}
     )
+    type_errors = config_service.validate_config_value_types({key: value for key, value in items if isinstance(key, str)})
     for key, value in items:
+        if key in type_errors:
+            errors.append({"key": key, "error": type_errors[key]})
+            continue
         if key in rejected:
             errors.append({"key": key, "error": rejected[key]})
             continue

@@ -8,6 +8,7 @@ an admin PUT/reset so changes are visible immediately without waiting for the TT
 """
 from __future__ import annotations
 
+import json
 import math
 import re
 import time
@@ -243,6 +244,66 @@ def get_analysis_defaults(db: Session) -> dict:
         "carbon_pool_map_resolution_m": pool_map_resolution,
         "carbon_co2_factor": float(get_setting(db, "carbon.co2_factor", settings.carbon_co2_factor)),
     }
+
+
+_TRUE_TEXT = {"true", "false", "1", "0", "yes", "no"}
+
+
+def _type_error(value_type: str, value) -> str | None:
+    """Why `value` cannot be stored as `value_type` (mirrors SystemConfig.typed_value)."""
+    if value_type == "int":
+        if isinstance(value, bool):
+            return "bilangan bulat"
+        if isinstance(value, int):
+            return None
+        try:
+            int(str(value).strip())
+        except (TypeError, ValueError):
+            return "bilangan bulat"
+        return None
+    if value_type == "float":
+        if isinstance(value, bool):
+            return "bilangan"
+        try:
+            number = float(value if isinstance(value, (int, float)) else str(value).strip())
+        except (TypeError, ValueError):
+            return "bilangan"
+        return None if math.isfinite(number) else "bilangan"
+    if value_type == "bool":
+        if isinstance(value, bool) or (isinstance(value, str) and value.strip().lower() in _TRUE_TEXT):
+            return None
+        return "true atau false"
+    if value_type == "json":
+        if isinstance(value, (dict, list)):
+            return None
+        if isinstance(value, str):
+            try:
+                json.loads(value)
+            except ValueError:
+                return "JSON yang valid"
+            return None
+        return "JSON yang valid"
+    return None
+
+
+def validate_config_value_types(updates: dict) -> dict[str, str]:
+    """Reject values that `SystemConfig.typed_value` could not read back.
+
+    A stored value of the wrong type made GET /admin/config fail with HTTP 500
+    for every administrator, so it is refused before it is written.
+    """
+    declared = {entry[0]: entry[2] for entry in DEFAULT_CONFIGS}
+    errors: dict[str, str] = {}
+    for key, value in updates.items():
+        value_type = declared.get(key) if isinstance(key, str) else None
+        if value_type is None or value_type == "string":
+            continue
+        if is_secret_key(key) and (value is None or value == ""):
+            continue
+        expected = _type_error(value_type, value)
+        if expected:
+            errors[key] = f"Nilai {key} harus berupa {expected}."
+    return errors
 
 
 def validate_carbon_pool_visualization_updates(db: Session, updates: dict) -> dict[str, str]:

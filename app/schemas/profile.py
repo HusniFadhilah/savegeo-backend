@@ -8,3 +8,11 @@ class FullNameFields(BaseModel):
     @classmethod
     def normalize_full_name(cls, value: str | None) -> str | None:
         return value.strip() or None if value is not None else None
+
+
+def require_username(value: str) -> str:
+    """Trim and refuse blank usernames (the API used to accept them)."""
+    value = value.strip()
+    if not value:
+        raise ValueError("Username wajib diisi")
+    return value

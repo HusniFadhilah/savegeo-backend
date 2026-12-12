@@ -5,7 +5,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, field_validator, model_validator
-from app.schemas.profile import FullNameFields
+from app.schemas.profile import FullNameFields, require_username
 
 
 class LoginRequest(BaseModel):
@@ -22,6 +22,11 @@ class AdminProfileUpdateRequest(BaseModel):
     username: str
     email: str | None = None
     full_name: str = Field(max_length=160)
+
+    @field_validator("username")
+    @classmethod
+    def require_username_value(cls, value: str) -> str:
+        return require_username(value)
 
     @field_validator("full_name")
     @classmethod
@@ -259,6 +264,11 @@ class AdminUserCreateRequest(BaseModel):
     role_id: int | None = None
     is_active: bool = True
     mfa_required: bool = False
+
+    @field_validator("username")
+    @classmethod
+    def require_username_value(cls, value: str) -> str:
+        return require_username(value)
 
     @field_validator("full_name")
     @classmethod
